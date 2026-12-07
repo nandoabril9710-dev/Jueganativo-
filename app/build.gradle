@@ -95,7 +95,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.pruebas
-            applicationIdSuffix ".debug"
+            applicationIdSuffix ".pruebas"
             resValue "string", "app_label", "Jueganativo (Prueba)"
             resValue "string", "app_label_root", "Jueganativo (Root Prueba)"
         }
