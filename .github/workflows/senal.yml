@@ -22,4 +22,17 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
             echo "Falta el secreto CLOUDFLARE_API_TOKEN en GitHub"; exit 1
           fi
+          CUENTA=53d66b2b3ab657f86c3a4911ec250d38
+          API=https://api.cloudflare.com/client/v4/accounts/$CUENTA/workers/subdomain
+          ACTUAL=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" $API | jq -r '.result.subdomain // empty')
+          if [ -z "$ACTUAL" ]; then
+            for nombre in jueganativo jueganativo-app jueganativo-$RANDOM; do
+              R=$(curl -s -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                -H "Content-Type: application/json" --data "{\"subdomain\":\"$nombre\"}" $API)
+              if [ "$(echo "$R" | jq -r .success)" = "true" ]; then ACTUAL=$nombre; break; fi
+              echo "No se pudo usar $nombre: $(echo "$R" | jq -c .errors)"
+            done
+          fi
+          echo "Subdominio workers.dev: $ACTUAL"
           npx --yes wrangler@4 deploy
+          echo "URL del punto de encuentro: wss://jueganativo-senal.$ACTUAL.workers.dev"
