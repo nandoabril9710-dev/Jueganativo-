@@ -2234,6 +2234,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void stopConnection() {
+        com.limelight.jueganativo.AjusteRed.finSesion(this);
         if (connecting || connected) {
             connecting = connected = false;
             updatePipAutoEnter();
@@ -2384,11 +2385,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                // Jueganativo: aprender de la red aunque los avisos estén desactivados
+                boolean bajarCalidad = connectionStatus == MoonBridge.CONN_STATUS_POOR &&
+                        com.limelight.jueganativo.AjusteRed.reportarMala(Game.this);
+
                 if (prefConfig.disableWarnings) {
                     return;
                 }
 
-                if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
+                if (bajarCalidad) {
+                    // Jueganativo: la próxima conexión usará menos calidad automáticamente
+                    notificationOverlayView.setText("Red inestable: la próxima conexión se ajustará sola");
+                    requestedNotificationOverlayVisibility = View.VISIBLE;
+                }
+                else if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
                     if (prefConfig.bitrate > 5000) {
                         notificationOverlayView.setText(getResources().getString(R.string.slow_connection_msg));
                     }
