@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,9 +77,17 @@ func TestPuenteDeExtremoAExtremo(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	srv := httptest.NewServer(senal.NuevoCentro())
-	defer srv.Close()
-	urlSenal := "ws" + strings.TrimPrefix(srv.URL, "http")
+	// Con JUEGANATIVO_SENAL se prueba contra el punto de encuentro real (Cloudflare)
+	urlSenal := os.Getenv("JUEGANATIVO_SENAL")
+	sala := "prueba"
+	if urlSenal == "" {
+		srv := httptest.NewServer(senal.NuevoCentro())
+		defer srv.Close()
+		urlSenal = "ws" + strings.TrimPrefix(srv.URL, "http")
+	} else {
+		sala = "prueba-ci-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		t.Logf("usando el punto de encuentro real: %s", urlSenal)
+	}
 
 	pTCP, pUDP := ecoTCP(t), ecoUDP(t)
 	lTCP, lUDP := puertoLibreTCP(t), puertoLibreUDP(t)
@@ -87,13 +96,13 @@ func TestPuenteDeExtremoAExtremo(t *testing.T) {
 
 	go func() {
 		_ = EjecutarPC(ctx, Opciones{
-			URLSenal: urlSenal, Sala: "prueba", STUN: []string{}, Puertos: puertos,
+			URLSenal: urlSenal, Sala: sala, STUN: []string{}, Puertos: puertos,
 			IncluirLoopback: true, Log: log("PC"),
 		})
 	}()
 
 	cel := IniciarCelular(ctx, Opciones{
-		URLSenal: urlSenal, Sala: "prueba", STUN: []string{}, Puertos: puertos,
+		URLSenal: urlSenal, Sala: sala, STUN: []string{}, Puertos: puertos,
 		MapaLocal: map[int]int{pTCP: lTCP, pUDP: lUDP}, IncluirLoopback: true, Log: log("CEL"),
 	})
 	defer cel.Cerrar()
