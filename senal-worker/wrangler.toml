@@ -1,6 +1,9 @@
 name = "jueganativo-senal"
 main = "worker.js"
 compatibility_date = "2025-06-01"
+# ID de cuenta de Cloudflare (no es secreto; el token sí lo es y va en GitHub Secrets)
+account_id = "53d66b2b3ab657f86c3a4911ec250d38"
+workers_dev = true
 
 [[durable_objects.bindings]]
 name = "SALAS"
