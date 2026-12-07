@@ -34,10 +34,17 @@ import com.limelight.nvstream.input.MouseButtonPacket;
  */
 public class ControlesOverlay {
     private static final short VK_W = 0x57, VK_A = 0x41, VK_S = 0x53, VK_D = 0x44;
+    private static final short VK_TAB = 0x09;
 
     // Ajustes de sensación
     private static final float LEFT_ZONE = 0.45f;        // fracción de ancho para el joystick
     private static final float SLOP_DP = 10f;            // movimiento mínimo para dejar de ser toque
+    private static final float CAMERA_SLOP_DP = 6f;      // la cámara arranca antes para sentirse precisa
+    private static final long HOVER_DELAY_MS = 35;       // el juego necesita "ver" el cursor antes del clic
+    private static final float CAMERA_ANCHOR_Y = 0.30f;  // punto seguro donde se presiona el clic derecho
+    private static final int CAMERA_RECENTER_X = 600;    // al alejarse tanto, se re-centra sin que lo notes
+    private static final int CAMERA_RECENTER_Y = 280;
+    private static final float PINCH_DEADBAND_DP = 15f;  // evita zoom accidental en un toque de dos dedos
     private static final float JOY_RADIUS_DP = 55f;      // radio del joystick flotante
     private static final float JOY_DEAD_FRACTION = 0.25f;
     private static final float CAMERA_SENSITIVITY = 1.8f;
@@ -150,6 +157,10 @@ public class ControlesOverlay {
         long downTime;
         boolean active;       // ya pasó de "toque" a arrastre
         boolean rightDown;    // tiene el clic derecho presionado (cámara o mantener)
+        boolean pending;      // esperando para presionar el clic derecho de la cámara
+        boolean gone;         // el dedo ya se levantó
+        float accX, accY;     // movimiento de cámara acumulado mientras espera
+        float camOffX, camOffY;
     }
 
     /** Capa invisible de pantalla completa que interpreta los dedos. */
@@ -162,6 +173,9 @@ public class ControlesOverlay {
         private long lastTapTime;
         private float lastTapX, lastTapY;
         private float lastPinchDist;
+        private float pinchStartDist;
+        private boolean pinchZooming;
+        private long pinchStartTime;
 
         TouchLayer(Context c) {
             super(c);
@@ -191,8 +205,12 @@ public class ControlesOverlay {
             if (!isDouble) {
                 sendPosition(x, y);
             }
-            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
-            postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT), 40);
+            // Pequeña espera para que el juego registre el cursor encima del objetivo:
+            // así un solo toque selecciona/acciona a la primera.
+            postDelayed(() -> {
+                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+                postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT), 45);
+            }, isDouble ? 0 : HOVER_DELAY_MS);
             lastTapTime = isDouble ? 0 : now;
             lastTapX = x;
             lastTapY = y;
@@ -209,6 +227,7 @@ public class ControlesOverlay {
             setKeys(false, false, false, false);
             for (int i = 0; i < ptrs.size(); i++) {
                 Ptr p = ptrs.valueAt(i);
+                p.gone = true;
                 if (p.rightDown) {
                     conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
                     p.rightDown = false;
@@ -226,11 +245,43 @@ public class ControlesOverlay {
             Ptr p = ptrs.get(longPressId);
             if (p != null && p.role == ROLE_CAMERA && !p.active && !p.rightDown) {
                 sendPosition(p.downX, p.downY);
-                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-                p.rightDown = true;
                 p.active = true; // ya no es un toque
+                p.rightDown = true;
+                postDelayed(() -> conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT), HOVER_DELAY_MS);
             }
         };
+
+        /** Mueve el cursor a un punto seguro y luego presiona el clic derecho para girar. */
+        private void startCamera(final Ptr p) {
+            float ax = streamView.getX() + streamView.getWidth() * 0.5f;
+            float ay = streamView.getY() + streamView.getHeight() * CAMERA_ANCHOR_Y;
+            sendPosition(ax, ay);
+            p.pending = true;
+            p.camOffX = p.camOffY = 0;
+            postDelayed(() -> {
+                if (p.gone || !p.pending) return;
+                p.pending = false;
+                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                p.rightDown = true;
+                sendCameraMove(p, p.accX, p.accY);
+                p.accX = p.accY = 0;
+            }, HOVER_DELAY_MS);
+        }
+
+        private void sendCameraMove(Ptr p, float fx, float fy) {
+            short mx = (short) fx, my = (short) fy;
+            if (mx == 0 && my == 0) return;
+            conn.sendMouseMove(mx, my);
+            p.camOffX += mx;
+            p.camOffY += my;
+            // Si el cursor se aleja mucho llegaría al borde de la pantalla y la cámara se trabaría:
+            // soltamos, volvemos al centro y seguimos, todo en unos milisegundos.
+            if (Math.abs(p.camOffX) > CAMERA_RECENTER_X || Math.abs(p.camOffY) > CAMERA_RECENTER_Y) {
+                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                p.rightDown = false;
+                startCamera(p);
+            }
+        }
 
         private Ptr findRole(int role) {
             for (int i = 0; i < ptrs.size(); i++) {
@@ -279,6 +330,7 @@ public class ControlesOverlay {
                                 conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
                                 cam.rightDown = false;
                             }
+                            cam.pending = false;
                             cam.role = ROLE_ZOOM;
                             p.role = ROLE_ZOOM;
                             removeCallbacks(longPress);
@@ -293,7 +345,9 @@ public class ControlesOverlay {
                     }
                     ptrs.put(e.getPointerId(idx), p);
                     if (p.role == ROLE_ZOOM) {
-                        lastPinchDist = pinchDistance();
+                        lastPinchDist = pinchStartDist = pinchDistance();
+                        pinchZooming = false;
+                        pinchStartTime = SystemClock.uptimeMillis();
                     }
                     return true;
                 }
@@ -337,19 +391,21 @@ public class ControlesOverlay {
                                 invalidate();
                             }
                         } else if (p.role == ROLE_CAMERA) {
-                            if (!p.active && Math.hypot(x - p.downX, y - p.downY) > slop) {
+                            if (!p.active && Math.hypot(x - p.downX, y - p.downY) > dp(CAMERA_SLOP_DP)) {
                                 p.active = true;
                                 removeCallbacks(longPress);
-                            }
-                            if (p.active) {
-                                if (!p.rightDown) {
-                                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-                                    p.rightDown = true;
-                                }
-                                short mx = (short) ((x - p.lastX) * CAMERA_SENSITIVITY);
-                                short my = (short) ((y - p.lastY) * CAMERA_SENSITIVITY);
-                                if (mx != 0 || my != 0) {
-                                    conn.sendMouseMove(mx, my);
+                                // Incluye el tramo inicial para que no se "pierda" el comienzo del giro
+                                p.accX = (x - p.downX) * CAMERA_SENSITIVITY;
+                                p.accY = (y - p.downY) * CAMERA_SENSITIVITY;
+                                startCamera(p);
+                            } else if (p.active) {
+                                float fx = (x - p.lastX) * CAMERA_SENSITIVITY;
+                                float fy = (y - p.lastY) * CAMERA_SENSITIVITY;
+                                if (p.pending) {
+                                    p.accX += fx;
+                                    p.accY += fy;
+                                } else if (p.rightDown) {
+                                    sendCameraMove(p, fx, fy);
                                 }
                             }
                         } else if (p.role == ROLE_ZOOM) {
@@ -360,7 +416,11 @@ public class ControlesOverlay {
                     }
                     if (zoomMoved) {
                         float dist = pinchDistance();
-                        if (dist > 0 && lastPinchDist > 0) {
+                        if (!pinchZooming && dist > 0 && Math.abs(dist - pinchStartDist) > dp(PINCH_DEADBAND_DP)) {
+                            pinchZooming = true;
+                            lastPinchDist = dist;
+                        }
+                        if (pinchZooming && dist > 0 && lastPinchDist > 0) {
                             float delta = dist - lastPinchDist;
                             if (Math.abs(delta) >= 1) {
                                 conn.sendMouseHighResScroll((short) (delta * ZOOM_FACTOR));
@@ -380,6 +440,7 @@ public class ControlesOverlay {
                     Ptr p = ptrs.get(id);
                     ptrs.remove(id);
                     if (p == null) return true;
+                    p.gone = true;
                     long held = SystemClock.uptimeMillis() - p.downTime;
 
                     if (p.role == ROLE_MOVE) {
@@ -392,10 +453,18 @@ public class ControlesOverlay {
                         removeCallbacks(longPress);
                         if (p.rightDown) {
                             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                        } else if (p.pending) {
+                            p.pending = false; // aún no presionaba: no hay nada que soltar
                         } else if (!p.active) {
                             click(p.downX, p.downY);
                         }
                     } else if (p.role == ROLE_ZOOM) {
+                        // Toque rápido con dos dedos sin pellizcar = Tab (seleccionar monstruo cercano)
+                        if (!pinchZooming && SystemClock.uptimeMillis() - pinchStartTime < 300) {
+                            key(VK_TAB, true);
+                            postDelayed(() -> key(VK_TAB, false), 40);
+                        }
+                        pinchZooming = true; // evita disparar Tab otra vez con el segundo dedo
                         // El dedo que queda no gira la cámara hasta levantarse
                         for (int i = 0; i < ptrs.size(); i++) {
                             if (ptrs.valueAt(i).role == ROLE_ZOOM) ptrs.valueAt(i).role = ROLE_IGNORE;
