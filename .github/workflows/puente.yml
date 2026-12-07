@@ -41,13 +41,15 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -o ../salida/puente-pc.exe ./cmd/puente-pc
           GOOS=windows GOARCH=amd64 go build -o ../salida/senal-local.exe ./cmd/senal-local
 
-      - name: Guardar go.mod y go.sum resueltos
-        uses: actions/upload-artifact@v4
-        with:
-          name: modulos-go
-          path: |
-            puente/go.mod
-            puente/go.sum
+      - name: Fijar versiones en el repositorio (solo la primera vez)
+        run: |
+          if [ -n "$(git status --porcelain go.mod go.sum)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add go.mod go.sum
+            git commit -m "Fijar versiones de las bibliotecas del puente [skip ci]"
+            git push
+          fi
 
       - name: Guardar programas
         uses: actions/upload-artifact@v4
