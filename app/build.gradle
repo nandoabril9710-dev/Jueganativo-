@@ -81,8 +81,20 @@ android {
         }
     }
 
+    // Jueganativo: llave fija para que cada APK de prueba se instale encima del anterior.
+    // Solo para pruebas; la versión de tienda usará otra llave guardada como secreto.
+    signingConfigs {
+        pruebas {
+            storeFile file('jueganativo-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
     buildTypes {
         debug {
+            signingConfig signingConfigs.pruebas
             applicationIdSuffix ".debug"
             resValue "string", "app_label", "Jueganativo (Prueba)"
             resValue "string", "app_label_root", "Jueganativo (Root Prueba)"
