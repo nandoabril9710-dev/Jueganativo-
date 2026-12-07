@@ -26,6 +26,14 @@ public class ControlesOverlay {
     // Códigos de tecla virtual de Windows
     private static final short VK_W = 0x57, VK_A = 0x41, VK_S = 0x53, VK_D = 0x44;
     private static final short VK_1 = 0x31;
+    private static final float CAMERA_SENSITIVITY = 1.6f;
+
+    // true mientras un dedo sostiene el joystick: el otro dedo controla la cámara
+    private static volatile boolean joystickActive;
+
+    public static boolean isJoystickActive() {
+        return joystickActive;
+    }
 
     private final Context context;
     private final NvConnection conn;
@@ -73,6 +81,12 @@ public class ControlesOverlay {
         FrameLayout.LayoutParams jlp = new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.BOTTOM | Gravity.START);
         jlp.setMargins(dp(24), 0, 0, dp(20));
         root.addView(joystick, jlp);
+
+        // Pad de cámara (girar estando quieto)
+        CameraPad pad = new CameraPad(context);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(130), dp(130), Gravity.END | Gravity.CENTER_VERTICAL);
+        plp.setMargins(0, 0, dp(28), dp(30));
+        root.addView(pad, plp);
 
         // Habilidades 1-4
         LinearLayout skills = new LinearLayout(context);
@@ -210,6 +224,7 @@ public class ControlesOverlay {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_MOVE: {
+                    joystickActive = true;
                     float dx = e.getX() - cx, dy = e.getY() - cy;
                     float dist = (float) Math.hypot(dx, dy);
                     float max = r * 0.6f;
@@ -236,6 +251,7 @@ public class ControlesOverlay {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    joystickActive = false;
                     kx = cx;
                     ky = cy;
                     setKeys(false, false, false, false);
@@ -250,6 +266,63 @@ public class ControlesOverlay {
             if (na != a) { key(VK_A, na); a = na; }
             if (ns != s) { key(VK_S, ns); s = ns; }
             if (nd != d) { key(VK_D, nd); d = nd; }
+        }
+    }
+
+    /** Pad de cámara: arrastrar mantiene el clic derecho y mueve el mouse. */
+    private class CameraPad extends View {
+        private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float lastX, lastY;
+        private boolean pressed;
+
+        CameraPad(Context c) {
+            super(c);
+            base.setColor(0x400F1115);
+            ring.setColor(0x99FFFFFF);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(dp(2));
+            ring.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(6), dp(6)}, 0));
+            text.setColor(0xCCFFFFFF);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(dp(13));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy) - dp(2);
+            base.setColor(pressed ? 0x804CC2FF : 0x400F1115);
+            c.drawCircle(cx, cy, r, base);
+            c.drawCircle(cx, cy, r, ring);
+            c.drawText("CÁMARA", cx, cy + dp(5), text);
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    pressed = true;
+                    conn.sendMouseButtonDown(com.limelight.nvstream.input.MouseButtonPacket.BUTTON_RIGHT);
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    conn.sendMouseMove((short) ((e.getX() - lastX) * CAMERA_SENSITIVITY),
+                            (short) ((e.getY() - lastY) * CAMERA_SENSITIVITY));
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = false;
+                    conn.sendMouseButtonUp(com.limelight.nvstream.input.MouseButtonPacket.BUTTON_RIGHT);
+                    invalidate();
+                    return true;
+            }
+            return true;
         }
     }
 }

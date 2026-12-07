@@ -19,7 +19,7 @@ public class AbsoluteTouchContext implements TouchContext {
     private boolean cancelled;
     private boolean confirmedLongPress;
     private boolean confirmedTap;
-    // Jueganativo: arrastrar con un dedo en la mitad derecha gira la cámara (clic derecho + mover)
+    // Jueganativo: con el joystick presionado, arrastrar con el otro dedo gira la cámara (clic derecho + mover)
     private boolean cameraCandidate;
     private boolean cameraActive;
     private static final float CAMERA_SENSITIVITY = 1.6f;
@@ -98,7 +98,8 @@ public class AbsoluteTouchContext implements TouchContext {
         lastTouchDownTime = eventTime;
         cancelled = confirmedTap = confirmedLongPress = false;
         cameraActive = false;
-        cameraCandidate = actionIndex == 0 && eventX > targetView.getWidth() / 2;
+        // Solo es cámara si el otro dedo sostiene el joystick; si no, cursor normal
+        cameraCandidate = actionIndex == 0 && com.limelight.jueganativo.ControlesOverlay.isJoystickActive();
 
         if (actionIndex == 0) {
             // Start the timers. En la mitad derecha esperamos a saber si es toque o cámara.
