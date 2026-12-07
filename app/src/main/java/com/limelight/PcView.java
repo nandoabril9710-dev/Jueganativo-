@@ -157,13 +157,21 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                 // Jueganativo: elegir entre agregar por IP o vincular para jugar fuera de casa
                 String[] opciones = {
                         "Vincular PC para jugar fuera de casa",
-                        "Agregar PC por dirección IP"
+                        "Agregar PC por dirección IP",
+                        "Compartir registro de conexión directa"
                 };
                 new android.app.AlertDialog.Builder(PcView.this)
                         .setTitle("Agregar PC")
                         .setItems(opciones, (d, cual) -> {
                             if (cual == 0) {
                                 pedirCodigoVinculacion();
+                            } else if (cual == 2) {
+                                Intent envio = new Intent(Intent.ACTION_SEND);
+                                envio.setType("text/plain");
+                                envio.putExtra(Intent.EXTRA_TEXT,
+                                        "Estado: " + com.limelight.jueganativo.JuegaPuente.estado() + "\n\n" +
+                                        com.limelight.jueganativo.JuegaPuente.leerRegistro(PcView.this));
+                                startActivity(Intent.createChooser(envio, "Compartir registro"));
                             } else {
                                 startActivity(new Intent(PcView.this, AddComputerManually.class));
                             }

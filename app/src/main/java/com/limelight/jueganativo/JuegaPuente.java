@@ -69,12 +69,12 @@ public final class JuegaPuente {
                     try {
                         estado = "conectando";
                         Movil.iniciar(SENAL, p.getString(K_SALA, ""), p.getString(K_CLAVE, ""), 20,
-                                texto -> LimeLog.info("Puente: " + texto));
+                                texto -> registrar(app, texto));
                         estado = "conectado";
-                        LimeLog.info("Puente: conexión directa lista");
+                        registrar(app, "conexión directa lista");
                     } catch (Exception e) {
                         estado = "sin conexión: " + e.getMessage();
-                        LimeLog.warning("Puente: " + e.getMessage());
+                        registrar(app, "error: " + e.getMessage());
                         dormir(5000);
                     }
                 }
@@ -114,6 +114,35 @@ public final class JuegaPuente {
             dormir(250);
         }
         return activo();
+    }
+
+    private static final java.text.SimpleDateFormat HORA =
+            new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US);
+
+    /** Guarda los mensajes del puente en un archivo para diagnóstico. */
+    public static synchronized void registrar(Context c, String texto) {
+        LimeLog.info("Puente: " + texto);
+        try {
+            java.io.File f = new java.io.File(c.getFilesDir(), "puente.log");
+            if (f.length() > 512 * 1024) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+            try (java.io.FileWriter w = new java.io.FileWriter(f, true)) {
+                w.write(HORA.format(new java.util.Date()) + " " + texto + "\n");
+            }
+        } catch (java.io.IOException ignored) {}
+    }
+
+    public static String leerRegistro(Context c) {
+        java.io.File f = new java.io.File(c.getFilesDir(), "puente.log");
+        try {
+            byte[] datos = java.nio.file.Files.readAllBytes(f.toPath());
+            String t = new String(datos, java.nio.charset.StandardCharsets.UTF_8);
+            return t.length() > 20000 ? t.substring(t.length() - 20000) : t;
+        } catch (Exception e) {
+            return "(sin registro todavía)";
+        }
     }
 
     public static String estado() {

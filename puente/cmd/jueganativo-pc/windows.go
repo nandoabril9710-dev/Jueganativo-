@@ -3,7 +3,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"unsafe"
 )
@@ -39,4 +41,11 @@ func arranqueAutomatico(exe string, activar bool) error {
 	}
 	ocultarVentana(cmd)
 	return cmd.Run()
+}
+
+// detenerOtrasCopias cierra las versiones anteriores del programa que estén corriendo.
+func detenerOtrasCopias() {
+	cmd := exec.Command("taskkill", "/F", "/IM", nombreArchivo, "/FI", "PID ne "+strconv.Itoa(os.Getpid()))
+	ocultarVentana(cmd)
+	_ = cmd.Run()
 }

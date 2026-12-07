@@ -37,12 +37,14 @@ func claveUDP(cs quic.ConnectionState, vinculo []byte) ([]byte, error) {
 	return mezclarClave(sec, vinculo), nil
 }
 
-func unir(a, b io.ReadWriteCloser) {
+// unir copia en ambos sentidos y devuelve cuántos bytes pasó en cada uno.
+func unir(a, b io.ReadWriteCloser) (aHaciaB, bHaciaA int64) {
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); _, _ = io.Copy(a, b); _ = a.Close() }()
-	go func() { defer wg.Done(); _, _ = io.Copy(b, a); _ = b.Close() }()
+	go func() { defer wg.Done(); bHaciaA, _ = io.Copy(a, b); _ = a.Close() }()
+	go func() { defer wg.Done(); aHaciaB, _ = io.Copy(b, a); _ = b.Close() }()
 	wg.Wait()
+	return
 }
 
 // ===================================== PC =====================================
@@ -167,13 +169,17 @@ func sesionPC(ctx context.Context, o *Opciones) error {
 				return
 			}
 			puerto := int(binary.BigEndian.Uint16(cab[:]))
+			inicio := time.Now()
 			tcp, err := net.DialTimeout("tcp", net.JoinHostPort(o.DestinoHost, strconv.Itoa(puerto)), 5*time.Second)
 			if err != nil {
+				o.Log(fmt.Sprintf("TCP %d: Sunshine no aceptó la conexión: %v", puerto, err))
 				st.CancelRead(2)
 				_ = st.Close()
 				return
 			}
-			unir(tcp, st)
+			alCel, alPC := unir(tcp, st)
+			o.Log(fmt.Sprintf("TCP %d: cerrada tras %v (celular→PC %d bytes, PC→celular %d bytes)",
+				puerto, time.Since(inicio).Round(time.Millisecond), alPC, alCel))
 		}(st)
 	}
 }
@@ -292,6 +298,7 @@ func sesionCelular(ctx context.Context, o *Opciones, listo chan struct{}) error 
 				go func() {
 					st, err := qc.OpenStreamSync(ctx)
 					if err != nil {
+						o.Log(fmt.Sprintf("TCP %d: no se pudo abrir el flujo: %v", remoto, err))
 						_ = local.Close()
 						return
 					}
@@ -302,7 +309,10 @@ func sesionCelular(ctx context.Context, o *Opciones, listo chan struct{}) error 
 						_ = st.Close()
 						return
 					}
-					unir(local, st)
+					inicio := time.Now()
+					alPC, alCel := unir(local, st)
+					o.Log(fmt.Sprintf("TCP %d: cerrada tras %v (celular→PC %d bytes, PC→celular %d bytes)",
+						remoto, time.Since(inicio).Round(time.Millisecond), alPC, alCel))
 				}()
 			}
 		}(remoto, ln)

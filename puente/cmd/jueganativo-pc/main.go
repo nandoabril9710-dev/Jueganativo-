@@ -125,6 +125,13 @@ func instalar() (string, error) {
 		return "", err
 	}
 	destino := filepath.Join(carpeta(), nombreArchivo)
+	if !mismoArchivo(origen, destino) && servicioCorriendo() {
+		// Actualización: cerrar la versión anterior para poder reemplazarla
+		detenerOtrasCopias()
+		for i := 0; i < 20 && servicioCorriendo(); i++ {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
 	if !mismoArchivo(origen, destino) && !servicioCorriendo() {
 		if err := copiar(origen, destino); err != nil {
 			return "", err
