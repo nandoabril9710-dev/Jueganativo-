@@ -1,0 +1,53 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código (con submódulos)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Instalar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Preparar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar NDK y plataforma
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;29.0.14206865" "platforms;android-37" "platform-tools"
+
+      - name: Compilar APK de prueba
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleNonRootDebug --stacktrace
+
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jueganativo-debug
+          path: app/build/outputs/apk/nonRoot/debug/*.apk
+
+      - name: Publicar APK para descarga directa
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ultima
+          name: Última compilación
+          prerelease: true
+          make_latest: false
+          files: app/build/outputs/apk/nonRoot/debug/*.apk
+          body: APK de prueba compilado automáticamente desde master.
