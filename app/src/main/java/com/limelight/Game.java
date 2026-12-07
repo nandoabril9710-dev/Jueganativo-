@@ -112,6 +112,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
+    private com.limelight.jueganativo.ControlesOverlay controlesOverlay;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -502,6 +503,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
                         streamView, prefConfig);
             }
+        }
+
+        // Jueganativo: controles táctiles propios (joystick WASD, habilidades, zoom, teclado)
+        if (!prefConfig.touchscreenTrackpad && !prefConfig.onscreenController) {
+            controlesOverlay = new com.limelight.jueganativo.ControlesOverlay(this, conn,
+                    (FrameLayout)streamView.getParent(), this::toggleKeyboard);
+            controlesOverlay.show();
         }
 
         if (prefConfig.onscreenController) {
