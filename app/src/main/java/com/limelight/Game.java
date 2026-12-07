@@ -505,10 +505,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        // Jueganativo: controles táctiles propios (joystick WASD, habilidades, zoom, teclado)
+        // Jueganativo: controles táctiles invisibles (joystick flotante, cámara, zoom, teclado)
         if (!prefConfig.touchscreenTrackpad && !prefConfig.onscreenController) {
             controlesOverlay = new com.limelight.jueganativo.ControlesOverlay(this, conn,
-                    (FrameLayout)streamView.getParent(), this::toggleKeyboard);
+                    (FrameLayout)streamView.getParent(), streamView, this::toggleKeyboard);
             controlesOverlay.show();
         }
 

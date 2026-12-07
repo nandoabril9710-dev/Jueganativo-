@@ -3,9 +3,10 @@ package com.limelight.jueganativo;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
+import android.util.SparseArray;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -16,37 +17,54 @@ import android.widget.LinearLayout;
 
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.KeyboardPacket;
+import com.limelight.nvstream.input.MouseButtonPacket;
 
 /**
- * Controles táctiles de Jueganativo (perfil inicial para DMO):
- * joystick WASD abajo a la izquierda, habilidades 1-4 abajo a la derecha,
- * zoom (+/-) y teclado arriba a la derecha.
+ * Controles táctiles invisibles de Jueganativo (perfil DMO).
+ *
+ * Modo juego (por defecto):
+ *  - Lado izquierdo: joystick flotante invisible. Donde pones el dedo nace el joystick;
+ *    al arrastrar mantiene W/A/S/D (8 direcciones). Un toque corto sin arrastrar = clic.
+ *  - Lado derecho: arrastrar gira la cámara (clic derecho + mover). Toque = clic,
+ *    dos toques = doble clic, mantener = clic derecho. Dos dedos (pellizco) = zoom.
+ *  - Ambos lados funcionan a la vez, como dos joysticks.
+ *
+ * Modo cursor: toda la pantalla vuelve al comportamiento normal de Moonlight
+ * (útil para inventario, arrastrar objetos y menús).
  */
 public class ControlesOverlay {
-    // Códigos de tecla virtual de Windows
     private static final short VK_W = 0x57, VK_A = 0x41, VK_S = 0x53, VK_D = 0x44;
-    private static final short VK_1 = 0x31;
-    private static final float CAMERA_SENSITIVITY = 1.6f;
 
-    // true mientras un dedo sostiene el joystick: el otro dedo controla la cámara
-    private static volatile boolean joystickActive;
-
-    public static boolean isJoystickActive() {
-        return joystickActive;
-    }
+    // Ajustes de sensación
+    private static final float LEFT_ZONE = 0.45f;        // fracción de ancho para el joystick
+    private static final float SLOP_DP = 10f;            // movimiento mínimo para dejar de ser toque
+    private static final float JOY_RADIUS_DP = 55f;      // radio del joystick flotante
+    private static final float JOY_DEAD_FRACTION = 0.25f;
+    private static final float CAMERA_SENSITIVITY = 1.8f;
+    private static final float ZOOM_FACTOR = 4f;
+    private static final long TAP_MAX_MS = 350;
+    private static final long LONG_PRESS_MS = 550;
+    private static final long DOUBLE_TAP_MS = 300;
+    private static final float DOUBLE_TAP_DP = 30f;
 
     private final Context context;
     private final NvConnection conn;
     private final FrameLayout parent;
+    private final View streamView;
     private final Runnable toggleKeyboard;
     private final FrameLayout root;
+    private final TouchLayer touchLayer;
+    private boolean cursorMode;
 
-    public ControlesOverlay(Context context, NvConnection conn, FrameLayout parent, Runnable toggleKeyboard) {
+    public ControlesOverlay(Context context, NvConnection conn, FrameLayout parent, View streamView,
+                            Runnable toggleKeyboard) {
         this.context = context;
         this.conn = conn;
         this.parent = parent;
+        this.streamView = streamView;
         this.toggleKeyboard = toggleKeyboard;
         this.root = new FrameLayout(context);
+        this.touchLayer = new TouchLayer(context);
         build();
     }
 
@@ -59,11 +77,12 @@ public class ControlesOverlay {
     }
 
     public void hide() {
+        touchLayer.releaseAll();
         root.setVisibility(View.GONE);
     }
 
-    private int dp(float v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
+    private float dp(float v) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 context.getResources().getDisplayMetrics());
     }
 
@@ -72,193 +91,111 @@ public class ControlesOverlay {
     }
 
     private void build() {
-        // El FrameLayout raíz no debe robar toques: solo sus hijos los reciben.
-        root.setClickable(false);
-        root.setFocusable(false);
+        root.addView(touchLayer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Joystick WASD
-        Joystick joystick = new Joystick(context);
-        FrameLayout.LayoutParams jlp = new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.BOTTOM | Gravity.START);
-        jlp.setMargins(dp(24), 0, 0, dp(20));
-        root.addView(joystick, jlp);
-
-        // Pad de cámara (girar estando quieto)
-        CameraPad pad = new CameraPad(context);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(130), dp(130), Gravity.END | Gravity.CENTER_VERTICAL);
-        plp.setMargins(0, 0, dp(28), dp(30));
-        root.addView(pad, plp);
-
-        // Habilidades 1-4
-        LinearLayout skills = new LinearLayout(context);
-        skills.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 4; i++) {
-            final short vk = (short) (VK_1 + i);
-            Button b = boton(String.valueOf(i + 1), 0xFFFF9F43, dp(56));
-            holdKey(b, vk);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(56), dp(56));
-            lp.setMargins(dp(5), 0, dp(5), 0);
-            skills.addView(b, lp);
-        }
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
-        slp.setMargins(0, 0, dp(20), dp(20));
-        root.addView(skills, slp);
-
-        // Zoom y teclado arriba a la derecha
+        // Dos botones pequeños y discretos arriba: modo cursor y teclado
         LinearLayout top = new LinearLayout(context);
         top.setOrientation(LinearLayout.HORIZONTAL);
-        Button zoomIn = boton("+", 0xFF4CC2FF, dp(46));
-        Button zoomOut = boton("−", 0xFF4CC2FF, dp(46));
-        Button teclado = boton("⌨", 0xFFB4BCCB, dp(46));
-        repeatScroll(zoomIn, (short) 120);
-        repeatScroll(zoomOut, (short) -120);
+        final Button modo = pill("Cursor");
+        Button teclado = pill("Teclado");
+        modo.setOnClickListener(v -> {
+            cursorMode = !cursorMode;
+            touchLayer.releaseAll();
+            modo.setText(cursorMode ? "Juego" : "Cursor");
+            modo.setAlpha(cursorMode ? 0.95f : 0.55f);
+        });
         teclado.setOnClickListener(v -> toggleKeyboard.run());
-        for (Button b : new Button[]{zoomOut, zoomIn, teclado}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
-            lp.setMargins(dp(4), 0, dp(4), 0);
+        for (Button b : new Button[]{modo, teclado}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, (int) dp(34));
+            lp.setMargins((int) dp(4), 0, (int) dp(4), 0);
             top.addView(b, lp);
         }
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        tlp.setMargins(0, dp(12), dp(16), 0);
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        tlp.setMargins(0, (int) dp(6), 0, 0);
         root.addView(top, tlp);
     }
 
-    private Button boton(String texto, int color, int size) {
+    private Button pill(String texto) {
         Button b = new Button(context);
         b.setText(texto);
-        b.setTextColor(color);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        b.setPadding(0, 0, 0, 0);
+        b.setTextColor(0xFFE8EAF0);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setAllCaps(false);
+        b.setPadding((int) dp(12), 0, (int) dp(12), 0);
         b.setMinWidth(0);
         b.setMinHeight(0);
         b.setMinimumWidth(0);
         b.setMinimumHeight(0);
-        b.setAllCaps(false);
-        b.setAlpha(0.8f);
+        b.setAlpha(0.55f);
         GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xB30F1115);
-        bg.setStroke(dp(2), color);
+        bg.setCornerRadius(dp(17));
+        bg.setColor(0x990F1115);
+        bg.setStroke((int) dp(1), 0x66FFFFFF);
         b.setBackground(bg);
         b.setStateListAnimator(null);
         return b;
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private void holdKey(View v, short vk) {
-        v.setOnTouchListener((view, e) -> {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    view.setAlpha(1f);
-                    key(vk, true);
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    view.setAlpha(0.8f);
-                    key(vk, false);
-                    return true;
-            }
-            return true;
-        });
+    // ---------------------------------------------------------------------------------------
+
+    private static final int ROLE_MOVE = 1, ROLE_CAMERA = 2, ROLE_ZOOM = 3, ROLE_IGNORE = 4;
+
+    private static class Ptr {
+        int role;
+        float downX, downY, lastX, lastY, originX, originY;
+        long downTime;
+        boolean active;       // ya pasó de "toque" a arrastre
+        boolean rightDown;    // tiene el clic derecho presionado (cámara o mantener)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private void repeatScroll(View v, short amount) {
-        final Runnable[] repeat = new Runnable[1];
-        repeat[0] = () -> {
-            conn.sendMouseHighResScroll(amount);
-            v.postDelayed(repeat[0], 120);
-        };
-        v.setOnTouchListener((view, e) -> {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    view.setAlpha(1f);
-                    repeat[0].run();
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    view.setAlpha(0.8f);
-                    view.removeCallbacks(repeat[0]);
-                    return true;
-            }
-            return true;
-        });
-    }
-
-    /** Joystick de 8 direcciones que mantiene presionadas W, A, S y D. */
-    private class Joystick extends View {
-        private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Capa invisible de pantalla completa que interpreta los dedos. */
+    private class TouchLayer extends View {
+        private final SparseArray<Ptr> ptrs = new SparseArray<>();
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float kx, ky;
         private boolean w, a, s, d;
+        private float knobX, knobY;
+        private long lastTapTime;
+        private float lastTapX, lastTapY;
+        private float lastPinchDist;
 
-        Joystick(Context c) {
+        TouchLayer(Context c) {
             super(c);
-            base.setColor(0x660F1115);
-            ring.setColor(0xAAFFFFFF);
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(dp(2));
-            knob.setColor(0xCC4CC2FF);
+            ring.setColor(0x55FFFFFF);
+            knob.setColor(0x554CC2FF);
         }
 
-        @Override
-        protected void onSizeChanged(int wi, int he, int ow, int oh) {
-            kx = wi / 2f;
-            ky = he / 2f;
+        // ---- envío al PC ----
+
+        private void sendPosition(float x, float y) {
+            float sx = x - streamView.getX();
+            float sy = y - streamView.getY();
+            int vw = Math.max(1, streamView.getWidth());
+            int vh = Math.max(1, streamView.getHeight());
+            sx = Math.min(Math.max(sx, 0), vw);
+            sy = Math.min(Math.max(sy, 0), vh);
+            conn.sendMousePosition((short) sx, (short) sy, (short) vw, (short) vh);
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy) - dp(2);
-            c.drawCircle(cx, cy, r, base);
-            c.drawCircle(cx, cy, r, ring);
-            c.drawCircle(kx, ky, r * 0.4f, knob);
-        }
-
-        @SuppressLint("ClickableViewAccessibility")
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy);
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_MOVE: {
-                    joystickActive = true;
-                    float dx = e.getX() - cx, dy = e.getY() - cy;
-                    float dist = (float) Math.hypot(dx, dy);
-                    float max = r * 0.6f;
-                    if (dist > max) {
-                        dx = dx / dist * max;
-                        dy = dy / dist * max;
-                    }
-                    kx = cx + dx;
-                    ky = cy + dy;
-                    float dead = r * 0.2f;
-                    boolean nw = false, na = false, ns = false, nd = false;
-                    if (dist > dead) {
-                        double ang = Math.toDegrees(Math.atan2(-dy, dx)); // 0 = derecha, 90 = arriba
-                        if (ang < 0) ang += 360;
-                        // 8 sectores de 45°: cada dirección cubre 67.5° para permitir diagonales
-                        nd = ang < 67.5 || ang > 292.5;
-                        nw = ang > 22.5 && ang < 157.5;
-                        na = ang > 112.5 && ang < 247.5;
-                        ns = ang > 202.5 && ang < 337.5;
-                    }
-                    setKeys(nw, na, ns, nd);
-                    invalidate();
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    joystickActive = false;
-                    kx = cx;
-                    ky = cy;
-                    setKeys(false, false, false, false);
-                    invalidate();
-                    return true;
+        private void click(float x, float y) {
+            long now = SystemClock.uptimeMillis();
+            boolean isDouble = now - lastTapTime < DOUBLE_TAP_MS &&
+                    Math.hypot(x - lastTapX, y - lastTapY) < dp(DOUBLE_TAP_DP);
+            // En el doble clic no movemos el cursor para que Windows lo reconozca
+            if (!isDouble) {
+                sendPosition(x, y);
             }
-            return true;
+            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+            postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT), 40);
+            lastTapTime = isDouble ? 0 : now;
+            lastTapX = x;
+            lastTapY = y;
         }
 
         private void setKeys(boolean nw, boolean na, boolean ns, boolean nd) {
@@ -267,62 +204,221 @@ public class ControlesOverlay {
             if (ns != s) { key(VK_S, ns); s = ns; }
             if (nd != d) { key(VK_D, nd); d = nd; }
         }
-    }
 
-    /** Pad de cámara: arrastrar mantiene el clic derecho y mueve el mouse. */
-    private class CameraPad extends View {
-        private final Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float lastX, lastY;
-        private boolean pressed;
-
-        CameraPad(Context c) {
-            super(c);
-            base.setColor(0x400F1115);
-            ring.setColor(0x99FFFFFF);
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(dp(2));
-            ring.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(6), dp(6)}, 0));
-            text.setColor(0xCCFFFFFF);
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(dp(13));
+        void releaseAll() {
+            setKeys(false, false, false, false);
+            for (int i = 0; i < ptrs.size(); i++) {
+                Ptr p = ptrs.valueAt(i);
+                if (p.rightDown) {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                    p.rightDown = false;
+                }
+            }
+            ptrs.clear();
+            removeCallbacks(longPress);
+            invalidate();
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy) - dp(2);
-            base.setColor(pressed ? 0x804CC2FF : 0x400F1115);
-            c.drawCircle(cx, cy, r, base);
-            c.drawCircle(cx, cy, r, ring);
-            c.drawText("CÁMARA", cx, cy + dp(5), text);
+        // ---- mantener presionado en el lado derecho = clic derecho ----
+
+        private int longPressId = -1;
+        private final Runnable longPress = () -> {
+            Ptr p = ptrs.get(longPressId);
+            if (p != null && p.role == ROLE_CAMERA && !p.active && !p.rightDown) {
+                sendPosition(p.downX, p.downY);
+                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                p.rightDown = true;
+                p.active = true; // ya no es un toque
+            }
+        };
+
+        private Ptr findRole(int role) {
+            for (int i = 0; i < ptrs.size(); i++) {
+                if (ptrs.valueAt(i).role == role) return ptrs.valueAt(i);
+            }
+            return null;
+        }
+
+        private float pinchDistance() {
+            Ptr first = null, second = null;
+            for (int i = 0; i < ptrs.size(); i++) {
+                Ptr p = ptrs.valueAt(i);
+                if (p.role == ROLE_ZOOM) {
+                    if (first == null) first = p; else { second = p; break; }
+                }
+            }
+            if (first == null || second == null) return -1;
+            return (float) Math.hypot(first.lastX - second.lastX, first.lastY - second.lastY);
         }
 
         @SuppressLint("ClickableViewAccessibility")
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            switch (e.getActionMasked()) {
+            if (cursorMode) {
+                return false; // deja pasar todo al cursor normal de Moonlight
+            }
+
+            int action = e.getActionMasked();
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
-                    lastX = e.getX();
-                    lastY = e.getY();
-                    pressed = true;
-                    conn.sendMouseButtonDown(com.limelight.nvstream.input.MouseButtonPacket.BUTTON_RIGHT);
-                    invalidate();
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    int idx = e.getActionIndex();
+                    Ptr p = new Ptr();
+                    p.downX = p.lastX = p.originX = e.getX(idx);
+                    p.downY = p.lastY = p.originY = e.getY(idx);
+                    p.downTime = SystemClock.uptimeMillis();
+
+                    boolean leftSide = p.downX < getWidth() * LEFT_ZONE;
+                    if (leftSide && findRole(ROLE_MOVE) == null) {
+                        p.role = ROLE_MOVE;
+                    } else {
+                        Ptr cam = findRole(ROLE_CAMERA);
+                        if (!leftSide && cam != null) {
+                            // Segundo dedo en el lado derecho: pellizco para zoom
+                            if (cam.rightDown) {
+                                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                                cam.rightDown = false;
+                            }
+                            cam.role = ROLE_ZOOM;
+                            p.role = ROLE_ZOOM;
+                            removeCallbacks(longPress);
+                        } else if (leftSide) {
+                            p.role = ROLE_IGNORE;
+                        } else {
+                            p.role = ROLE_CAMERA;
+                            longPressId = e.getPointerId(idx);
+                            removeCallbacks(longPress);
+                            postDelayed(longPress, LONG_PRESS_MS);
+                        }
+                    }
+                    ptrs.put(e.getPointerId(idx), p);
+                    if (p.role == ROLE_ZOOM) {
+                        lastPinchDist = pinchDistance();
+                    }
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    conn.sendMouseMove((short) ((e.getX() - lastX) * CAMERA_SENSITIVITY),
-                            (short) ((e.getY() - lastY) * CAMERA_SENSITIVITY));
-                    lastX = e.getX();
-                    lastY = e.getY();
+                }
+
+                case MotionEvent.ACTION_MOVE: {
+                    boolean zoomMoved = false;
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        Ptr p = ptrs.get(e.getPointerId(i));
+                        if (p == null) continue;
+                        float x = e.getX(i), y = e.getY(i);
+                        float slop = dp(SLOP_DP);
+
+                        if (p.role == ROLE_MOVE) {
+                            float dx = x - p.originX, dy = y - p.originY;
+                            float dist = (float) Math.hypot(dx, dy);
+                            if (!p.active && Math.hypot(x - p.downX, y - p.downY) > slop) {
+                                p.active = true;
+                            }
+                            if (p.active) {
+                                float max = dp(JOY_RADIUS_DP);
+                                if (dist > max) {
+                                    // Joystick flotante: el centro sigue al dedo
+                                    p.originX = x - dx / dist * max;
+                                    p.originY = y - dy / dist * max;
+                                    dx = x - p.originX;
+                                    dy = y - p.originY;
+                                    dist = max;
+                                }
+                                boolean nw = false, na = false, ns = false, nd = false;
+                                if (dist > max * JOY_DEAD_FRACTION) {
+                                    double ang = Math.toDegrees(Math.atan2(-dy, dx));
+                                    if (ang < 0) ang += 360;
+                                    nd = ang < 67.5 || ang > 292.5;
+                                    nw = ang > 22.5 && ang < 157.5;
+                                    na = ang > 112.5 && ang < 247.5;
+                                    ns = ang > 202.5 && ang < 337.5;
+                                }
+                                setKeys(nw, na, ns, nd);
+                                knobX = x;
+                                knobY = y;
+                                invalidate();
+                            }
+                        } else if (p.role == ROLE_CAMERA) {
+                            if (!p.active && Math.hypot(x - p.downX, y - p.downY) > slop) {
+                                p.active = true;
+                                removeCallbacks(longPress);
+                            }
+                            if (p.active) {
+                                if (!p.rightDown) {
+                                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                                    p.rightDown = true;
+                                }
+                                short mx = (short) ((x - p.lastX) * CAMERA_SENSITIVITY);
+                                short my = (short) ((y - p.lastY) * CAMERA_SENSITIVITY);
+                                if (mx != 0 || my != 0) {
+                                    conn.sendMouseMove(mx, my);
+                                }
+                            }
+                        } else if (p.role == ROLE_ZOOM) {
+                            zoomMoved = true;
+                        }
+                        p.lastX = x;
+                        p.lastY = y;
+                    }
+                    if (zoomMoved) {
+                        float dist = pinchDistance();
+                        if (dist > 0 && lastPinchDist > 0) {
+                            float delta = dist - lastPinchDist;
+                            if (Math.abs(delta) >= 1) {
+                                conn.sendMouseHighResScroll((short) (delta * ZOOM_FACTOR));
+                                lastPinchDist = dist;
+                            }
+                        } else {
+                            lastPinchDist = dist;
+                        }
+                    }
                     return true;
+                }
+
                 case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_UP: {
+                    int idx = e.getActionIndex();
+                    int id = e.getPointerId(idx);
+                    Ptr p = ptrs.get(id);
+                    ptrs.remove(id);
+                    if (p == null) return true;
+                    long held = SystemClock.uptimeMillis() - p.downTime;
+
+                    if (p.role == ROLE_MOVE) {
+                        setKeys(false, false, false, false);
+                        if (!p.active && held < TAP_MAX_MS) {
+                            click(p.downX, p.downY);
+                        }
+                        invalidate();
+                    } else if (p.role == ROLE_CAMERA) {
+                        removeCallbacks(longPress);
+                        if (p.rightDown) {
+                            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                        } else if (!p.active) {
+                            click(p.downX, p.downY);
+                        }
+                    } else if (p.role == ROLE_ZOOM) {
+                        // El dedo que queda no gira la cámara hasta levantarse
+                        for (int i = 0; i < ptrs.size(); i++) {
+                            if (ptrs.valueAt(i).role == ROLE_ZOOM) ptrs.valueAt(i).role = ROLE_IGNORE;
+                        }
+                    }
+                    return true;
+                }
+
                 case MotionEvent.ACTION_CANCEL:
-                    pressed = false;
-                    conn.sendMouseButtonUp(com.limelight.nvstream.input.MouseButtonPacket.BUTTON_RIGHT);
-                    invalidate();
+                    releaseAll();
                     return true;
             }
             return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            // Indicador muy sutil del joystick solo mientras se usa
+            Ptr move = findRole(ROLE_MOVE);
+            if (move != null && move.active) {
+                c.drawCircle(move.originX, move.originY, dp(JOY_RADIUS_DP), ring);
+                c.drawCircle(knobX, knobY, dp(18), knob);
+            }
         }
     }
 }

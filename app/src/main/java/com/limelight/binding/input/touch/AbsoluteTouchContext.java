@@ -19,11 +19,6 @@ public class AbsoluteTouchContext implements TouchContext {
     private boolean cancelled;
     private boolean confirmedLongPress;
     private boolean confirmedTap;
-    // Jueganativo: con el joystick presionado, arrastrar con el otro dedo gira la cámara (clic derecho + mover)
-    private boolean cameraCandidate;
-    private boolean cameraActive;
-    private static final float CAMERA_SENSITIVITY = 1.6f;
-    private static final int CAMERA_START_DISTANCE = 20;
 
     private final Runnable longPressRunnable = new Runnable() {
         @Override
@@ -97,15 +92,10 @@ public class AbsoluteTouchContext implements TouchContext {
         lastTouchLocationY = lastTouchDownY = eventY;
         lastTouchDownTime = eventTime;
         cancelled = confirmedTap = confirmedLongPress = false;
-        cameraActive = false;
-        // Solo es cámara si el otro dedo sostiene el joystick; si no, cursor normal
-        cameraCandidate = actionIndex == 0 && com.limelight.jueganativo.ControlesOverlay.isJoystickActive();
 
         if (actionIndex == 0) {
-            // Start the timers. En la mitad derecha esperamos a saber si es toque o cámara.
-            if (!cameraCandidate) {
-                startTapDownTimer();
-            }
+            // Start the timers
+            startTapDownTimer();
             startLongPressTimer();
         }
 
@@ -131,16 +121,6 @@ public class AbsoluteTouchContext implements TouchContext {
     public void touchUpEvent(int eventX, int eventY, long eventTime)
     {
         if (cancelled) {
-            return;
-        }
-
-        if (actionIndex == 0 && cameraActive) {
-            cameraActive = false;
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
-            lastTouchLocationX = eventX;
-            lastTouchLocationY = eventY;
-            // Un giro de cámara no cuenta para el doble clic
-            lastTouchUpTime = 0;
             return;
         }
 
@@ -216,25 +196,6 @@ public class AbsoluteTouchContext implements TouchContext {
             return true;
         }
 
-        if (actionIndex == 0 && cameraActive) {
-            conn.sendMouseMove((short)((eventX - lastTouchLocationX) * CAMERA_SENSITIVITY),
-                    (short)((eventY - lastTouchLocationY) * CAMERA_SENSITIVITY));
-            lastTouchLocationX = eventX;
-            lastTouchLocationY = eventY;
-            return true;
-        }
-
-        if (actionIndex == 0 && cameraCandidate && !confirmedLongPress && !confirmedTap &&
-                distanceExceeds(eventX - lastTouchDownX, eventY - lastTouchDownY, CAMERA_START_DISTANCE)) {
-            cancelLongPressTimer();
-            cancelTapDownTimer();
-            cameraActive = true;
-            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-            lastTouchLocationX = eventX;
-            lastTouchLocationY = eventY;
-            return true;
-        }
-
         if (actionIndex == 0) {
             if (distanceExceeds(eventX - lastTouchDownX, eventY - lastTouchDownY, LONG_PRESS_DISTANCE_THRESHOLD)) {
                 // Moved too far since touch down. Cancel the long press timer.
@@ -266,8 +227,7 @@ public class AbsoluteTouchContext implements TouchContext {
         cancelTapDownTimer();
 
         // Raise the mouse buttons
-        if (cameraActive || confirmedLongPress) {
-            cameraActive = false;
+        if (confirmedLongPress) {
             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
         }
         else if (confirmedTap) {
