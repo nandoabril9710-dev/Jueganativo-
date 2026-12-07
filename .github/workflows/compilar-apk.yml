@@ -31,7 +31,8 @@ jobs:
       - name: Instalar NDK y plataforma
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;29.0.14206865" "platforms;android-37" "platform-tools"
+          sdkmanager "ndk;29.0.14206865" "platform-tools"
+          sdkmanager --list 2>/dev/null | grep -E "platforms;android-37" || true
 
       - name: Compilar APK de prueba
         run: |
