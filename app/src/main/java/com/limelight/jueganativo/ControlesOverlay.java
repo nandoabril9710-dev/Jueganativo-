@@ -47,7 +47,9 @@ public class ControlesOverlay {
     private static final float PINCH_DEADBAND_DP = 15f;  // evita zoom accidental en un toque de dos dedos
     private static final float JOY_RADIUS_DP = 55f;      // radio del joystick flotante
     private static final float JOY_DEAD_FRACTION = 0.25f;
-    private static final float CAMERA_SENSITIVITY = 1.8f;
+    private static final float CAMERA_SENSITIVITY = 1.8f;    // horizontal
+    private static final float CAMERA_SENSITIVITY_Y = 1.0f;  // vertical más suave, como en juegos de celular
+    private static final float EDGE_MARGIN_DP = 24f;         // bordes reservados al gesto "atrás" de Android
     private static final float ZOOM_FACTOR = 4f;
     private static final long TAP_MAX_MS = 350;
     private static final long LONG_PRESS_MS = 550;
@@ -320,7 +322,10 @@ public class ControlesOverlay {
                     p.downTime = SystemClock.uptimeMillis();
 
                     boolean leftSide = p.downX < getWidth() * LEFT_ZONE;
-                    if (leftSide && findRole(ROLE_MOVE) == null) {
+                    boolean onEdge = p.downX < dp(EDGE_MARGIN_DP) || p.downX > getWidth() - dp(EDGE_MARGIN_DP);
+                    if (onEdge) {
+                        p.role = ROLE_IGNORE;
+                    } else if (leftSide && findRole(ROLE_MOVE) == null) {
                         p.role = ROLE_MOVE;
                     } else {
                         Ptr cam = findRole(ROLE_CAMERA);
@@ -396,11 +401,11 @@ public class ControlesOverlay {
                                 removeCallbacks(longPress);
                                 // Incluye el tramo inicial para que no se "pierda" el comienzo del giro
                                 p.accX = (x - p.downX) * CAMERA_SENSITIVITY;
-                                p.accY = (y - p.downY) * CAMERA_SENSITIVITY;
+                                p.accY = (y - p.downY) * CAMERA_SENSITIVITY_Y;
                                 startCamera(p);
                             } else if (p.active) {
                                 float fx = (x - p.lastX) * CAMERA_SENSITIVITY;
-                                float fy = (y - p.lastY) * CAMERA_SENSITIVITY;
+                                float fy = (y - p.lastY) * CAMERA_SENSITIVITY_Y;
                                 if (p.pending) {
                                     p.accX += fx;
                                     p.accY += fy;
@@ -463,6 +468,7 @@ public class ControlesOverlay {
                         if (!pinchZooming && SystemClock.uptimeMillis() - pinchStartTime < 300) {
                             key(VK_TAB, true);
                             postDelayed(() -> key(VK_TAB, false), 40);
+                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                         }
                         pinchZooming = true; // evita disparar Tab otra vez con el segundo dedo
                         // El dedo que queda no gira la cámara hasta levantarse
