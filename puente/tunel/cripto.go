@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -111,4 +112,26 @@ func tlsCliente(huellaEsperada string) *tls.Config {
 			return nil
 		},
 	}
+}
+
+// firmar prueba que quien envía las credenciales conoce la clave de vinculación.
+// Así nadie más puede conectarse a tu PC aunque adivine la sala, y el punto de
+// encuentro no puede cambiar la huella del certificado (evita intermediarios).
+func firmar(clave []byte, rol, ufrag, pwd, huella string) string {
+	m := hmac.New(sha256.New, clave)
+	m.Write([]byte("jueganativo-v1|" + rol + "|" + ufrag + "|" + pwd + "|" + huella))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func verificar(clave []byte, rol, ufrag, pwd, huella, mac string) bool {
+	esperado := firmar(clave, rol, ufrag, pwd, huella)
+	return hmac.Equal([]byte(esperado), []byte(mac))
+}
+
+// mezclarClave combina el secreto de TLS con la clave de vinculación.
+func mezclarClave(tlsSecreto, clave []byte) []byte {
+	m := hmac.New(sha256.New, clave)
+	m.Write([]byte("jueganativo-udp"))
+	m.Write(tlsSecreto)
+	return m.Sum(nil)
 }

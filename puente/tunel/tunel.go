@@ -29,8 +29,12 @@ func configQUIC() *quic.Config {
 	}
 }
 
-func claveUDP(cs quic.ConnectionState) ([]byte, error) {
-	return cs.TLS.ExportKeyingMaterial("EXPORTER-jueganativo-udp", nil, 32)
+func claveUDP(cs quic.ConnectionState, vinculo []byte) ([]byte, error) {
+	sec, err := cs.TLS.ExportKeyingMaterial("EXPORTER-jueganativo-udp", nil, 32)
+	if err != nil {
+		return nil, err
+	}
+	return mezclarClave(sec, vinculo), nil
 }
 
 func unir(a, b io.ReadWriteCloser) {
@@ -47,6 +51,9 @@ func unir(a, b io.ReadWriteCloser) {
 // Atiende un celular a la vez y vuelve a esperar cuando se desconecta.
 func EjecutarPC(ctx context.Context, o Opciones) error {
 	o.completar()
+	if len(o.Clave) < 16 {
+		return errors.New("falta la clave de vinculación")
+	}
 	for ctx.Err() == nil {
 		if err := sesionPC(ctx, &o); err != nil {
 			o.Log("sesión terminada: " + err.Error())
@@ -94,7 +101,7 @@ func sesionPC(ctx context.Context, o *Opciones) error {
 	if err != nil {
 		return fmt.Errorf("el celular no completó el cifrado: %w", err)
 	}
-	clave, err := claveUDP(qc.ConnectionState())
+	clave, err := claveUDP(qc.ConnectionState(), o.Clave)
 	if err != nil {
 		return err
 	}
@@ -224,6 +231,9 @@ func IniciarCelular(ctx context.Context, o Opciones) *Celular {
 }
 
 func sesionCelular(ctx context.Context, o *Opciones, listo chan struct{}) error {
+	if len(o.Clave) < 16 {
+		return errors.New("falta la clave de vinculación")
+	}
 	ctxC, cancelC := context.WithTimeout(ctx, o.TiempoConexion)
 	defer cancelC()
 
@@ -250,7 +260,7 @@ func sesionCelular(ctx context.Context, o *Opciones, listo chan struct{}) error 
 		return fmt.Errorf("no se pudo cifrar la conexión: %w", err)
 	}
 	defer qc.CloseWithError(0, "fin")
-	clave, err := claveUDP(qc.ConnectionState())
+	clave, err := claveUDP(qc.ConnectionState(), o.Clave)
 	if err != nil {
 		return err
 	}

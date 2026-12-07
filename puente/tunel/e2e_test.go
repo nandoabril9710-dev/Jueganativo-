@@ -79,13 +79,12 @@ func TestPuenteDeExtremoAExtremo(t *testing.T) {
 
 	// Con JUEGANATIVO_SENAL se prueba contra el punto de encuentro real (Cloudflare)
 	urlSenal := os.Getenv("JUEGANATIVO_SENAL")
-	sala := "prueba"
+	var sala string
 	if urlSenal == "" {
 		srv := httptest.NewServer(senal.NuevoCentro())
 		defer srv.Close()
 		urlSenal = "ws" + strings.TrimPrefix(srv.URL, "http")
 	} else {
-		sala = "prueba-ci-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 		t.Logf("usando el punto de encuentro real: %s", urlSenal)
 	}
 
@@ -94,15 +93,45 @@ func TestPuenteDeExtremoAExtremo(t *testing.T) {
 	puertos := Puertos{TCP: []int{pTCP}, UDP: []int{pUDP}}
 	log := func(lado string) func(string) { return func(s string) { t.Logf("[%s] %s", lado, s) } }
 
+	// Vinculación con código de 6 dígitos, como la haría el usuario
+	vPC := NuevoVinculo()
+	codigo := CodigoVinculacion()
+	errV := make(chan error, 1)
+	go func() { errV <- VincularPC(ctx, urlSenal, codigo, vPC) }()
+	vCel, err := VincularCelular(ctx, urlSenal, codigo)
+	if err != nil || vCel != vPC {
+		t.Fatalf("vinculación falló: %v", err)
+	}
+	if err := <-errV; err != nil {
+		t.Fatalf("vinculación (PC): %v", err)
+	}
+	t.Log("vinculación con código correcta")
+	clave, _ := vPC.ClaveBytes()
+	sala = vPC.Sala
+
 	go func() {
 		_ = EjecutarPC(ctx, Opciones{
-			URLSenal: urlSenal, Sala: sala, STUN: []string{}, Puertos: puertos,
+			URLSenal: urlSenal, Sala: sala, Clave: clave, STUN: []string{}, Puertos: puertos,
 			IncluirLoopback: true, Log: log("PC"),
 		})
 	}()
 
+	// Un intruso con la sala pero sin la clave no debe conectarse
+	intruso := IniciarCelular(ctx, Opciones{
+		URLSenal: urlSenal, Sala: sala, Clave: aleatorio(32), STUN: []string{}, Puertos: puertos,
+		MapaLocal: map[int]int{pTCP: lTCP, pUDP: lUDP}, IncluirLoopback: true,
+		TiempoConexion: 4 * time.Second, Log: log("INTRUSO"),
+	})
+	ctxI, cancelI := context.WithTimeout(ctx, 8*time.Second)
+	if err := intruso.Esperar(ctxI); err == nil {
+		t.Fatal("un celular sin la clave logró conectarse")
+	}
+	cancelI()
+	intruso.Cerrar()
+	t.Log("intruso sin clave rechazado")
+
 	cel := IniciarCelular(ctx, Opciones{
-		URLSenal: urlSenal, Sala: sala, STUN: []string{}, Puertos: puertos,
+		URLSenal: urlSenal, Sala: sala, Clave: clave, STUN: []string{}, Puertos: puertos,
 		MapaLocal: map[int]int{pTCP: lTCP, pUDP: lUDP}, IncluirLoopback: true, Log: log("CEL"),
 	})
 	defer cel.Cerrar()

@@ -17,6 +17,10 @@ type mensaje struct {
 	Pwd       string `json:"pwd,omitempty"`
 	Huella    string `json:"huella,omitempty"` // huella SHA-256 del certificado de la PC
 	Candidato string `json:"candidato,omitempty"`
+	Mac       string `json:"mac,omitempty"`   // HMAC con la clave de vinculación
+	Rol       string `json:"rol,omitempty"`   // quién firma ("pc" o "cel")
+	Sala      string `json:"sala,omitempty"`  // solo en la vinculación
+	ClaveB64  string `json:"clave,omitempty"` // solo en la vinculación
 }
 
 type senalCliente struct {

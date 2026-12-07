@@ -43,8 +43,8 @@ jobs:
       - name: Compilar para Windows (PC)
         run: |
           mkdir -p ../salida
-          GOOS=windows GOARCH=amd64 go build -o ../salida/puente-pc.exe ./cmd/puente-pc
-          GOOS=windows GOARCH=amd64 go build -o ../salida/senal-local.exe ./cmd/senal-local
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" \
+            -o ../salida/jueganativo-pc.exe ./cmd/jueganativo-pc
 
       - name: Fijar versiones en el repositorio (solo la primera vez)
         run: |
@@ -56,8 +56,11 @@ jobs:
             git push
           fi
 
-      - name: Guardar programas
-        uses: actions/upload-artifact@v4
+      - name: Publicar el programa de PC para descarga directa
+        uses: softprops/action-gh-release@v2
         with:
-          name: puente-windows
-          path: salida/*.exe
+          tag_name: ultima
+          name: Última compilación
+          prerelease: true
+          make_latest: false
+          files: salida/jueganativo-pc.exe

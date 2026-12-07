@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v3"
@@ -29,11 +30,18 @@ func establecerICE(ctx context.Context, o *Opciones, s *senalCliente, controlado
 		return nil, nil, "", err
 	}
 
+	// Guardamos los candidatos locales para reenviarlos si el otro lado llega tarde
+	// (por ejemplo, si el celular se reconecta o antes hubo un intento fallido).
+	var muLoc sync.Mutex
+	var locales []string
 	if err = agente.OnCandidate(func(c ice.Candidate) {
 		if c == nil {
 			return
 		}
 		o.Log("candidato local: " + c.String())
+		muLoc.Lock()
+		locales = append(locales, c.Marshal())
+		muLoc.Unlock()
 		_ = s.enviar(mensaje{Tipo: "candidato", Candidato: c.Marshal()})
 	}); err != nil {
 		return nil, nil, "", err
@@ -46,7 +54,13 @@ func establecerICE(ctx context.Context, o *Opciones, s *senalCliente, controlado
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if err = s.enviar(mensaje{Tipo: "credenciales", Ufrag: ufrag, Pwd: pwd, Huella: huellaLocal}); err != nil {
+	miRol := "pc"
+	if controlador {
+		miRol = "cel"
+	}
+	misCred := mensaje{Tipo: "credenciales", Ufrag: ufrag, Pwd: pwd, Huella: huellaLocal,
+		Rol: miRol, Mac: firmar(o.Clave, miRol, ufrag, pwd, huellaLocal)}
+	if err = s.enviar(misCred); err != nil {
 		return nil, nil, "", err
 	}
 	if err = agente.GatherCandidates(); err != nil {
@@ -59,8 +73,20 @@ func establecerICE(ctx context.Context, o *Opciones, s *senalCliente, controlado
 		for m := range s.entrante {
 			switch m.Tipo {
 			case "credenciales":
+				if m.Rol == miRol || !verificar(o.Clave, m.Rol, m.Ufrag, m.Pwd, m.Huella, m.Mac) {
+					o.Log("credenciales rechazadas: no conocen la clave de vinculación")
+					continue
+				}
 				if !enviadas {
 					enviadas = true
+					// Reenviar lo nuestro: puede que el otro lado no lo haya recibido
+					_ = s.enviar(misCred)
+					muLoc.Lock()
+					copia := append([]string(nil), locales...)
+					muLoc.Unlock()
+					for _, c := range copia {
+						_ = s.enviar(mensaje{Tipo: "candidato", Candidato: c})
+					}
 					credRemotas <- m
 				}
 			case "candidato":

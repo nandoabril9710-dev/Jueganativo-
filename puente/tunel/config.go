@@ -28,6 +28,7 @@ var STUNPublicos = []string{
 type Opciones struct {
 	URLSenal string // p. ej. wss://jueganativo-senal.<cuenta>.workers.dev
 	Sala     string // identificador secreto compartido por la PC y el celular
+	Clave    []byte // clave secreta de vinculación (32 bytes); autentica a ambos lados
 	STUN     []string
 	Puertos  Puertos
 
