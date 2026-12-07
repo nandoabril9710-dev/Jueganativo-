@@ -49,7 +49,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           gomobile init
           mkdir -p ../app/libs
-          gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 21 \
+          gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 21 -ldflags="-checklinkname=0" \
             -javapkg com.jueganativo -o ../app/libs/puente.aar ./movil
           ls -la ../app/libs
 
