@@ -65,6 +65,10 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     private ShortcutHelper shortcutHelper;
     private ComputerManagerService.ComputerManagerBinder managerBinder;
     private boolean freezeUpdates, runningPolling, inForeground, completeOnCreateCalled;
+    // Jueganativo: abrir solo la PC emparejada al iniciar la app (una vez por sesión)
+    private boolean autoOpenDone;
+    private static final String AUTO_OPEN_PREFS = "jueganativo";
+    private static final String LAST_PC_UUID = "last_pc_uuid";
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         public void onServiceConnected(ComponentName className, IBinder binder) {
             final ComputerManagerService.ComputerManagerBinder localBinder =
@@ -592,6 +596,11 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
             return;
         }
 
+        // Jueganativo: recordar la última PC usada para la conexión automática
+        autoOpenDone = true;
+        getSharedPreferences(AUTO_OPEN_PREFS, MODE_PRIVATE).edit()
+                .putString(LAST_PC_UUID, computer.uuid).apply();
+
         Intent i = new Intent(this, AppView.class);
         i.putExtra(AppView.NAME_EXTRA, computer.name);
         i.putExtra(AppView.UUID_EXTRA, computer.uuid);
@@ -739,6 +748,25 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
 
         // Notify the view that the data has changed
         pcGridAdapter.notifyDataSetChanged();
+
+        maybeAutoOpen(details);
+    }
+
+    // Jueganativo: si la PC ya está emparejada y en línea, saltar directo a sus juegos.
+    // Si hay varias PCs, solo se abre sola la última que usaste.
+    private void maybeAutoOpen(ComputerDetails details) {
+        if (autoOpenDone || !inForeground || details.uuid == null) {
+            return;
+        }
+        if (details.state != ComputerDetails.State.ONLINE || details.pairState != PairState.PAIRED) {
+            return;
+        }
+        String lastUuid = getSharedPreferences(AUTO_OPEN_PREFS, MODE_PRIVATE).getString(LAST_PC_UUID, null);
+        if (lastUuid != null && !lastUuid.equals(details.uuid)) {
+            return;
+        }
+        autoOpenDone = true;
+        doAppList(details, false, false);
     }
 
     @Override
