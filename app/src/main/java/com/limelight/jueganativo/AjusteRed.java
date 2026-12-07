@@ -40,7 +40,7 @@ public final class AjusteRed {
 
     private AjusteRed() {}
 
-    /** true si el host está fuera de la red local (Tailscale 100.64/10 o IP pública). */
+    /** true si el host está fuera de la red local (Tailscale 100.64/10, IP pública o el puente directo). */
     public static boolean esRemoto(String host) {
         if (host == null) return false;
         try {
@@ -51,7 +51,8 @@ public final class AjusteRed {
                 int b0 = b[0] & 0xFF, b1 = b[1] & 0xFF;
                 if (b0 == 100 && b1 >= 64 && b1 <= 127) return true; // Tailscale / CGNAT
             }
-            return !(a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isLoopbackAddress());
+            if (a.isLoopbackAddress()) return true; // puente directo de Jueganativo = fuera de casa
+            return !(a.isSiteLocalAddress() || a.isLinkLocalAddress());
         } catch (Exception e) {
             return false;
         }

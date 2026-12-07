@@ -125,6 +125,13 @@ public class NvConnection {
     }
 
     private int detectServerConnectionType() {
+        // Jueganativo: 127.0.0.1 es el puente directo hacia una PC fuera de casa
+        try {
+            if (resolveServerAddress().isLoopbackAddress()) {
+                return StreamConfiguration.STREAM_CFG_REMOTE;
+            }
+        } catch (IOException ignored) {}
+
         ConnectivityManager connMgr = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Network activeNetwork = connMgr.getActiveNetwork();

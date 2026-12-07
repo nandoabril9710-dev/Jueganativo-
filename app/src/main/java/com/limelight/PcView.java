@@ -154,10 +154,26 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         addComputerButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                Intent i = new Intent(PcView.this, AddComputerManually.class);
-                startActivity(i);
+                // Jueganativo: elegir entre agregar por IP o vincular para jugar fuera de casa
+                String[] opciones = {
+                        "Vincular PC para jugar fuera de casa",
+                        "Agregar PC por dirección IP"
+                };
+                new android.app.AlertDialog.Builder(PcView.this)
+                        .setTitle("Agregar PC")
+                        .setItems(opciones, (d, cual) -> {
+                            if (cual == 0) {
+                                pedirCodigoVinculacion();
+                            } else {
+                                startActivity(new Intent(PcView.this, AddComputerManually.class));
+                            }
+                        })
+                        .show();
             }
         });
+
+        // Jueganativo: mantener la conexión directa lista si ya hay una PC vinculada
+        com.limelight.jueganativo.JuegaPuente.iniciar(this);
         helpButton.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -812,5 +828,68 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         public String toString() {
             return details.name;
         }
+    }
+
+    // ---------------------------- Jueganativo: vinculación ----------------------------
+
+    private void pedirCodigoVinculacion() {
+        final android.widget.EditText entrada = new android.widget.EditText(this);
+        entrada.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        entrada.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+        entrada.setHint("123456");
+        entrada.setTextSize(28);
+        entrada.setGravity(android.view.Gravity.CENTER);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Vincular PC")
+                .setMessage("En tu PC abre Jueganativo (jueganativo-pc.exe). Te mostrará un código de 6 dígitos: escríbelo aquí.")
+                .setView(entrada)
+                .setPositiveButton("Vincular", (d, w) -> {
+                    String codigo = entrada.getText().toString().replaceAll("[^0-9]", "");
+                    if (codigo.length() != 6) {
+                        Toast.makeText(this, "El código tiene 6 dígitos", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    vincularConCodigo(codigo);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void vincularConCodigo(final String codigo) {
+        final android.app.ProgressDialog progreso = new android.app.ProgressDialog(this);
+        progreso.setMessage("Vinculando con tu PC…");
+        progreso.setCancelable(false);
+        progreso.show();
+        new Thread(() -> {
+            String error = null;
+            try {
+                com.limelight.jueganativo.JuegaPuente.vincular(this, codigo);
+                runOnUiThread(() -> progreso.setMessage("Abriendo la conexión directa…"));
+                if (!com.limelight.jueganativo.JuegaPuente.esperarListo(30000)) {
+                    error = "Quedó vinculada, pero no se pudo abrir la conexión directa todavía (" +
+                            com.limelight.jueganativo.JuegaPuente.estado() + "). Se seguirá intentando sola.";
+                } else if (managerBinder != null) {
+                    ComputerDetails detalles = new ComputerDetails();
+                    detalles.manualAddress = new ComputerDetails.AddressTuple(
+                            com.limelight.jueganativo.JuegaPuente.HOST_LOCAL, NvHTTP.DEFAULT_HTTP_PORT);
+                    if (!managerBinder.addComputerBlocking(detalles)) {
+                        error = "La conexión directa funciona, pero Sunshine no respondió. ¿Está abierto en la PC?";
+                    }
+                }
+            } catch (Exception e) {
+                error = "No se pudo vincular: " + e.getMessage();
+            }
+            final String mensaje = error;
+            runOnUiThread(() -> {
+                progreso.dismiss();
+                new android.app.AlertDialog.Builder(PcView.this)
+                        .setTitle(mensaje == null ? "¡PC vinculada!" : "Vinculación")
+                        .setMessage(mensaje == null
+                                ? "Ya puedes jugar fuera de casa. Tu PC aparece en la lista; si te pide un PIN, escríbelo en Sunshine."
+                                : mensaje)
+                        .setPositiveButton("Aceptar", null)
+                        .show();
+            });
+        }, "VincularPC").start();
     }
 }

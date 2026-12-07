@@ -272,6 +272,8 @@ public class ShortcutTrampoline extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Jueganativo: abrir la conexión directa por si la PC está fuera de casa
+        com.limelight.jueganativo.JuegaPuente.iniciar(this);
 
         UiHelper.notifyNewRootView(this);
         ComputerDatabaseManager dbManager = new ComputerDatabaseManager(this);
