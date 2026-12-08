@@ -460,6 +460,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                         PairingManager pm = httpConn.getPairingManager();
 
                         PairState pairState = pm.pair(httpConn.getServerInfo(true), pinStr);
+                        com.limelight.jueganativo.JuegaPuente.registrar(PcView.this,
+                                "emparejamiento con " + ServerHelper.getCurrentAddressFromComputer(computer) +
+                                ": resultado " + pairState);
                         if (pairState == PairState.PIN_WRONG) {
                             message = getResources().getString(R.string.pair_incorrect_pin);
                         }
@@ -480,7 +483,15 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                             success = true;
 
                             // Pin this certificate for later HTTPS use
-                            managerBinder.getComputer(computer.uuid).serverCert = pm.getPairedCert();
+                            ComputerDetails guardada = managerBinder.getComputer(computer.uuid);
+                            com.limelight.jueganativo.JuegaPuente.registrar(PcView.this,
+                                    "guardando certificado: pc=" + computer.uuid +
+                                    (guardada == null ? " (NO encontrada en la lista)" : " (encontrada)") +
+                                    ", cert=" + (pm.getPairedCert() != null));
+                            if (guardada != null) {
+                                guardada.serverCert = pm.getPairedCert();
+                            }
+                            computer.serverCert = pm.getPairedCert();
 
                             // Invalidate reachability information after pairing to force
                             // a refresh before reading pair state again
@@ -497,6 +508,8 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                     message = getResources().getString(R.string.error_404);
                 } catch (XmlPullParserException | IOException e) {
                     e.printStackTrace();
+                    com.limelight.jueganativo.JuegaPuente.registrar(PcView.this,
+                            "emparejamiento: excepción " + e);
                     message = e.getMessage();
                 }
 

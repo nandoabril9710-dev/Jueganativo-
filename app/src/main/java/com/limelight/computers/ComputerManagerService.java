@@ -557,6 +557,13 @@ public class ComputerManagerService extends Service {
 
             ComputerDetails newDetails = http.getComputerDetails(isLikelyOnline);
 
+            // Jueganativo: diagnóstico de la PC que llega por el puente directo
+            if (address.address.startsWith("127.")) {
+                com.limelight.jueganativo.JuegaPuente.registrar(this, "sondeo " + address +
+                        ": pc=" + newDetails.uuid + " esperada=" + details.uuid +
+                        " cert=" + (details.serverCert != null) + " estado=" + newDetails.pairState);
+            }
+
             // Check if this is the PC we expected
             if (newDetails.uuid == null) {
                 LimeLog.severe("Polling returned no UUID!");
@@ -574,6 +581,9 @@ public class ComputerManagerService extends Service {
             e.printStackTrace();
             return null;
         } catch (IOException e) {
+            if (address.address.startsWith("127.")) {
+                com.limelight.jueganativo.JuegaPuente.registrar(this, "sondeo " + address + " falló: " + e);
+            }
             return null;
         }
     }
