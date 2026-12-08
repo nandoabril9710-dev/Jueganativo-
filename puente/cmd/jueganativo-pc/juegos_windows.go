@@ -65,7 +65,10 @@ func (v ventana) area() int64 {
 	return int64(v.r.Right-v.r.Left) * int64(v.r.Bottom-v.r.Top)
 }
 
-func init() { _, _, _ = pSetProcessDPIAware.Call() }
+func init() {
+	_, _, _ = pSetProcessDPIAware.Call()
+	juegoAbierto = func(r Receta) bool { _, ok := ventanaDe(r.Juego); return ok }
+}
 
 func rutaProceso(pid uint32) string {
 	h, _, _ := pOpenProcess.Call(0x1000, 0, uintptr(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
@@ -679,6 +682,27 @@ func iniciarJuego(nombre string) {
 	manual := false
 	detenerInicioPendiente(r.Nombre) // un inicio anterior que se quedó en el menú de perfiles
 	if r.Login {
+		// Lo normal: el jugador ya eligió su cuenta en el menú del celular
+		if e, ok := pedirEleccion(r.Nombre); ok {
+			if e.Tipo == "nuevo" {
+				manual = true
+			} else {
+				for _, p := range perfilesDe(r.Nombre) {
+					if strings.EqualFold(p.Nombre, e.Perfil) {
+						p := p
+						perfil = &p
+					}
+				}
+			}
+			if perfil != nil {
+				log.Printf("cuenta elegida en el celular: %s", perfil.Nombre)
+			} else if manual {
+				log.Println("nuevo jugador elegido en el celular: escribirá su ID a mano en el juego")
+			}
+		}
+	}
+	if r.Login && perfil == nil && !manual {
+		// Sin elección del celular (ícono del escritorio o app vieja): menú en la PC
 		marcarInicioPendiente(r.Nombre)
 		defer quitarInicioPendiente(r.Nombre)
 		titulo := r.Titulo

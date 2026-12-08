@@ -131,11 +131,21 @@ public class ShortcutTrampoline extends Activity {
                                                 if (details.runningGameId == 0 || details.runningGameId == app.getAppId()) {
                                                     intentStack.add(ServerHelper.createStartIntent(ShortcutTrampoline.this, app, details, managerBinder));
 
-                                                    // Close this activity
-                                                    finish();
+                                                    Runnable abrir = () -> {
+                                                        // Close this activity
+                                                        finish();
 
-                                                    // Now start the activities
-                                                    startActivities(intentStack.toArray(new Intent[]{}));
+                                                        // Now start the activities
+                                                        startActivities(intentStack.toArray(new Intent[]{}));
+                                                    };
+                                                    if (details.runningGameId == app.getAppId()) {
+                                                        abrir.run(); // retomar: sin menú de cuentas
+                                                    } else {
+                                                        // Jueganativo: elegir la cuenta en el celular antes de abrir la transmisión
+                                                        com.limelight.jueganativo.SelectorCuentas.antesDeIniciar(ShortcutTrampoline.this,
+                                                                details.activeAddress != null ? details.activeAddress.address : null,
+                                                                app.getAppName(), abrir, () -> finish());
+                                                    }
                                                 } else {
                                                     // Create the start intent immediately, so we can safely unbind the managerBinder
                                                     // below before we return.

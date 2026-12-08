@@ -45,8 +45,9 @@ func estadoVigente() estadoJuego {
 }
 
 // servirEstado corre dentro del servicio.
-func servirEstado() {
+func servirEstado(vinculo []byte) {
 	mux := http.NewServeMux()
+	registrarCuentas(mux, vinculo)
 	mux.HandleFunc("/estado", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

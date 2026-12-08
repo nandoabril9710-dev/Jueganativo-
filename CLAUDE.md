@@ -55,7 +55,7 @@ Tope de bitrate: 15 Mbps fuera de casa, 8 Mbps con datos (detecta datos aunque h
 - `-grabar`: asistente de 3 pasos: abrir launcher → clic en Iniciar (detecta la ventana del juego) → opcional: clic en la casilla del ID y en la de la contraseña **dentro del juego**. Guarda `recetas.json`, crea un ícono en el escritorio y ofrece `-configurar-sunshine` (se eleva con `runas`, edita `apps.json` de Sunshine con el comando en "detached" y `-cerrar` en el "undo", hace copia `.antes-de-jueganativo` y reinicia `SunshineService`).
 - `-iniciar <nombre>` (lo ejecuta Sunshine como administrador):
   1. Si el juego ya está abierto, lo trae al frente (quick resume).
-  2. Si la receta tiene login: menú de perfiles en PowerShell/WinForms (botones grandes; perfiles, Nuevo jugador, + Agregar, Quitar).
+  2. Si la receta tiene login: usa la cuenta que el jugador eligió **en el celular** (`GET /eleccion`, solo loopback). Si no hay elección (ícono del escritorio o app vieja), menú de perfiles en PowerShell/WinForms en la PC. Mientras ese menú está abierto se guarda `iniciando-<nombre>.pid`, y `-cerrar` o un `-iniciar` nuevo lo cierran.
   3. Abre el launcher. No hace clic mientras haya actualización (mide los bytes escritos por los procesos de la carpeta del juego; aviso en pantalla).
   4. Hace clic en Iniciar (hasta 4 intentos) y espera la ventana del juego.
   5. Espera a que la ventana deje de cambiar de tamaño y le da 3 s más. Si hay perfil, escribe ID y contraseña con códigos de escaneo (como un teclado físico) y pulsa Enter.
@@ -63,11 +63,12 @@ Tope de bitrate: 15 Mbps fuera de casa, 8 Mbps con datos (detecta datos aunque h
   7. Informa cada fase al servidor de estado.
 - `-cerrar <nombre>`: WM_CLOSE al juego y al launcher; a los 12 s, taskkill.
 - Perfiles en `perfiles.json`, contraseñas cifradas con **DPAPI** (usuario de Windows + entropía propia). Nunca salen de la PC.
+- **Menú de cuentas en el celular** (`cuentas.go` + `SelectorCuentas.java`): al tocar un juego, la app hace `POST /cuentas` al 47912 (`listar`). Si la receta tiene login y el juego no está abierto, muestra un menú nativo (cuentas, Nuevo jugador, + Agregar cuenta, Quitar) y envía `elegir`/`agregar`; la PC guarda la elección 5 min y luego arranca la transmisión. Cuerpo y respuesta: `base64(nonce‖AES-GCM)` con clave `SHA-256("jueganativo-cuentas-v1" ‖ clave de vinculación)`, y `ts` con ±5 min. La contraseña viaja una sola vez del celular a la PC, cifrada; el celular no la guarda. Hay un vector de Java en `cuentas_test.go` para comprobar que ambos lados son compatibles.
 - `prepararPC()` (en `-iniciar`): regla de Firewall para el 47912 en red privada y `qsv_preset = veryfast` en `sunshine.conf`.
 - Registro del inicio: `%LOCALAPPDATA%\Jueganativo\inicio-juegos.log`.
 
 ### Pantalla de carga (`PantallaCarga.java`)
-Al empezar la transmisión de una app que no es "Desktop", tapa la pantalla y consulta `http://<host>:47912/estado` cada 700 ms. Se oculta mientras la fase es "eligiendo" (menú de perfiles) y desaparece en "listo"/"error". Si no hay programa de PC o no hay un inicio en curso en 2,5 s, se quita.
+Al empezar la transmisión de una app que no es "Desktop" (después del menú de cuentas del celular), tapa la pantalla y consulta `http://<host>:47912/estado` cada 700 ms. Se oculta mientras la fase es "eligiendo" (menú de perfiles) y desaparece en "listo"/"error". Si no hay programa de PC o no hay un inicio en curso en 2,5 s, se quita.
 
 ### Menú de salida (`Game.onBackPressed`)
 Pausar y salir (deja el juego abierto, quick resume) / Cerrar el juego y salir (`NvHTTP.quitApp` → Sunshine ejecuta el "undo" → `-cerrar`) / Seguir jugando.

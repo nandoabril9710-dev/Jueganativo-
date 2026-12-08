@@ -80,7 +80,14 @@ public class ServerHelper {
             Toast.makeText(parent, parent.getResources().getString(R.string.pair_pc_offline), Toast.LENGTH_SHORT).show();
             return;
         }
-        parent.startActivity(createStartIntent(parent, app, computer, managerBinder));
+        final Intent inicio = createStartIntent(parent, app, computer, managerBinder);
+        if (computer.runningGameId != 0 && computer.runningGameId == app.getAppId()) {
+            parent.startActivity(inicio); // retomar un juego en pausa: sin menú de cuentas
+            return;
+        }
+        // Jueganativo: elegir la cuenta en el celular antes de abrir la transmisión
+        com.limelight.jueganativo.SelectorCuentas.antesDeIniciar(parent, computer.activeAddress.address,
+                app.getAppName(), () -> parent.startActivity(inicio));
     }
 
     public static void doNetworkTest(final Activity parent) {
