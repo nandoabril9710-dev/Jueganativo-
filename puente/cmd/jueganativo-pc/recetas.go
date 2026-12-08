@@ -19,6 +19,14 @@ type Receta struct {
 	ClicY     float64 `json:"clic_y"`     // ... y del alto
 	Juego     string  `json:"juego"`      // ruta del ejecutable del juego
 	EsperaSeg int     `json:"espera_seg"` // espera tras abrir el launcher antes de hacer clic
+
+	// Inicio de sesión en el launcher (opcional)
+	Login    bool    `json:"login,omitempty"`
+	UsuarioX float64 `json:"usuario_x,omitempty"`
+	UsuarioY float64 `json:"usuario_y,omitempty"`
+	ClaveX   float64 `json:"clave_x,omitempty"`
+	ClaveY   float64 `json:"clave_y,omitempty"`
+	Titulo   string  `json:"titulo,omitempty"` // nombre bonito del juego
 }
 
 func rutaRecetas() string { return filepath.Join(carpeta(), "recetas.json") }

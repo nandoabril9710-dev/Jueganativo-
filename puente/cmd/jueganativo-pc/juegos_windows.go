@@ -214,13 +214,41 @@ func grabarReceta() {
 	defer registroRecetas()()
 	propio, _ := os.Executable()
 
-	avisar("Configurar el inicio automático — paso 1 de 3\n\n"+
-		"Abre el launcher del juego como lo haces siempre. Si pide iniciar sesión, hazlo "+
-		"(y marca \"recordar\" si existe la opción).\n\n"+
-		"Cuando el launcher esté listo para darle a Iniciar, toca Aceptar.", false)
+	avisar("Configurar el inicio automático — paso 1\n\n"+
+		"Abre el launcher del juego como lo haces siempre y déjalo en la pantalla de "+
+		"inicio de sesión, SIN entrar todavía (si ya entraste, cierra sesión).\n\n"+
+		"Si el launcher no pide usuario, solo déjalo listo para darle a Iniciar.\n\n"+
+		"Luego toca Aceptar.", false)
 
-	avisar("Paso 2 de 3\n\n"+
-		"Después de tocar Aceptar, haz UN clic en el botón del launcher que inicia el juego "+
+	var lanz ventana
+	login := false
+	var ux, uy, cx, cy float64
+	if preguntar("¿El launcher te pide usuario y contraseña?\n\n"+
+		"Sí  →  te mostraré cómo enseñarme dónde están los campos\n"+
+		"No  →  pasamos directo al botón Iniciar") == "si" {
+		avisar("Toca Aceptar y luego haz UN clic dentro del campo de USUARIO del launcher.", false)
+		p, ok := esperarClic(2 * time.Minute)
+		if !ok {
+			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
+			return
+		}
+		lanz = ventanaBajo(p)
+		ux, uy = fraccion(lanz, p)
+		avisar("Bien. Toca Aceptar y luego haz UN clic dentro del campo de CONTRASEÑA.", false)
+		p, ok = esperarClic(2 * time.Minute)
+		if !ok {
+			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
+			return
+		}
+		cx, cy = fraccion(datosVentana(lanz.hwnd), p)
+		login = true
+		avisar("¡Listo! Ahora entra como siempre: escribe tu usuario y contraseña y pulsa Entrar.\n\n"+
+			"Cuando el launcher esté listo para iniciar el juego, toca Aceptar.\n\n"+
+			"(No guardo lo que escribas ahora: tus perfiles los agregas después desde el menú.)", false)
+	}
+
+	avisar("Último paso\n\n"+
+		"Toca Aceptar y luego haz UN clic en el botón del launcher que inicia el juego "+
 		"(Iniciar, Start, Jugar…).\n\nTienes 2 minutos.", false)
 
 	antes := map[string]bool{}
@@ -232,13 +260,12 @@ func grabarReceta() {
 		avisar("No detecté ningún clic. Vuelve a abrir Jueganativo para intentarlo de nuevo.", true)
 		return
 	}
-	lanz := ventanaBajo(p)
+	lanz = ventanaBajo(p)
 	if lanz.ruta == "" || strings.EqualFold(lanz.ruta, propio) {
 		avisar("No pude identificar la ventana del launcher. Intenta de nuevo haciendo clic directamente en el botón.", true)
 		return
 	}
-	ancho, alto := float64(lanz.r.Right-lanz.r.Left), float64(lanz.r.Bottom-lanz.r.Top)
-	fx, fy := float64(p.X-lanz.r.Left)/ancho, float64(p.Y-lanz.r.Top)/alto
+	fx, fy := fraccion(lanz, p)
 	log.Printf("clic grabado en %s (%q) en %.3f, %.3f", lanz.ruta, lanz.titulo, fx, fy)
 
 	// Esperar a que aparezca una ventana grande de un programa nuevo: el juego
@@ -271,10 +298,19 @@ func grabarReceta() {
 		ClicY:     fy,
 		Juego:     juego.ruta,
 		EsperaSeg: 8,
+		Login:     login,
+		UsuarioX:  ux,
+		UsuarioY:  uy,
+		ClaveX:    cx,
+		ClaveY:    cy,
+		Titulo:    juego.titulo,
 	}
 	if err := guardarReceta(r); err != nil {
 		avisar("No se pudo guardar: "+err.Error(), true)
 		return
+	}
+	if err := crearAccesoEscritorio(r); err != nil {
+		log.Printf("no se pudo crear el ícono del escritorio: %v", err)
 	}
 	if preguntar(fmt.Sprintf("¡Grabé el inicio de \"%s\"!\n\n"+
 		"¿Lo agrego ahora a Sunshine automáticamente?\n"+
@@ -300,6 +336,50 @@ func grabarReceta() {
 		"3. En \"Comandos de preparación\", en Deshacer, pon:\n   \"%s\" -cerrar \"%s\"\n"+
 		"4. Marca \"Ejecutar como administrador\" y guarda.\n\n%s",
 		juego.titulo, destino, r.Nombre, nota), false)
+}
+
+func fraccion(v ventana, p puntoW) (float64, float64) {
+	ancho, alto := float64(v.r.Right-v.r.Left), float64(v.r.Bottom-v.r.Top)
+	if ancho <= 0 || alto <= 0 {
+		return 0.5, 0.5
+	}
+	return float64(p.X-v.r.Left) / ancho, float64(p.Y-v.r.Top) / alto
+}
+
+// crearAccesoEscritorio pone en el escritorio de la PC un ícono que abre el juego con el
+// mismo menú de perfiles que se ve desde el celular.
+func crearAccesoEscritorio(r Receta) error {
+	exe := filepath.Join(carpeta(), nombreArchivo)
+	if _, err := os.Stat(exe); err != nil {
+		exe, _ = os.Executable()
+	}
+	titulo := r.Titulo
+	if titulo == "" {
+		titulo = r.Nombre
+	}
+	guion := "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" +
+		"[IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), $env:JN_TITULO + '.lnk'));" +
+		"$s.TargetPath=$env:JN_EXE; $s.Arguments='-iniciar \"' + $env:JN_NOMBRE + '\"';" +
+		"$s.IconLocation=$env:JN_ICONO + ',0'; $s.Description='Abrir con Jueganativo'; $s.Save()"
+	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", guion)
+	cmd.Env = append(os.Environ(), "JN_TITULO="+limpiarNombreArchivo(titulo), "JN_EXE="+exe,
+		"JN_NOMBRE="+r.Nombre, "JN_ICONO="+r.Juego)
+	ocultarVentana(cmd)
+	return cmd.Run()
+}
+
+func limpiarNombreArchivo(s string) string {
+	var b strings.Builder
+	for _, c := range s {
+		if strings.ContainsRune(`<>:"/\|?*`, c) || c < 32 {
+			continue
+		}
+		b.WriteRune(c)
+	}
+	if b.Len() == 0 {
+		return "Juego"
+	}
+	return b.String()
 }
 
 // ----------------------- detección de actualizaciones -----------------------
@@ -452,6 +532,44 @@ func iniciarJuego(nombre string) {
 		return
 	}
 
+	// Perfiles: elegir con quién se juega (solo si el launcher pide inicio de sesión)
+	var perfil *Perfil
+	manual := false
+	if r.Login {
+		titulo := r.Titulo
+		if titulo == "" {
+			titulo = r.Nombre
+		}
+		for perfil == nil && !manual {
+			ps := perfilesDe(r.Nombre)
+			e := mostrarSelector(titulo, ps)
+			switch e.tipo {
+			case "perfil":
+				p := ps[e.indice]
+				perfil = &p
+			case "nuevo":
+				manual = true
+			case "agregar":
+				p, err := guardarPerfil(r.Nombre, e.nombre, e.usuario, e.clave)
+				if err != nil {
+					avisar("No se pudo guardar el perfil: "+err.Error(), true)
+					continue
+				}
+				perfil = &p
+			case "quitar":
+				_ = borrarPerfil(r.Nombre, ps[e.indice].Nombre)
+			default:
+				log.Println("cancelado en el menú de perfiles")
+				return
+			}
+		}
+		if perfil != nil {
+			log.Printf("perfil elegido: %s", perfil.Nombre)
+		} else {
+			log.Println("nuevo jugador: inicio de sesión a mano")
+		}
+	}
+
 	lanz, ok := ventanaDe(r.Lanzador)
 	if !ok {
 		cmd := exec.Command(r.Lanzador)
@@ -474,6 +592,45 @@ func iniciarJuego(nombre string) {
 		}
 		log.Println("launcher abierto; esperando a que cargue")
 		time.Sleep(time.Duration(r.EsperaSeg) * time.Second)
+	}
+
+	if manual {
+		// Nuevo jugador: el usuario entra a mano; solo esperamos a que el juego se abra
+		alFrente(lanz.hwnd)
+		fin := time.Now().Add(20 * time.Minute)
+		for time.Now().Before(fin) {
+			time.Sleep(time.Second)
+			if v, ok := ventanaDe(r.Juego); ok {
+				log.Println("juego abierto")
+				alFrente(v.hwnd)
+				return
+			}
+		}
+		return
+	}
+
+	if perfil != nil {
+		esperarActualizacion(r)
+		if v, ok := ventanaDe(r.Lanzador); ok {
+			lanz = v
+		}
+		clave, err := perfil.clave()
+		if err != nil {
+			avisar("No pude leer la contraseña guardada del perfil. Vuelve a agregarlo.", true)
+			return
+		}
+		log.Println("escribiendo usuario y contraseña")
+		clicEn(lanz, r.UsuarioX, r.UsuarioY)
+		time.Sleep(250 * time.Millisecond)
+		vaciarCampo()
+		escribirTexto(perfil.Usuario)
+		clicEn(lanz, r.ClaveX, r.ClaveY)
+		time.Sleep(250 * time.Millisecond)
+		vaciarCampo()
+		escribirTexto(clave)
+		time.Sleep(200 * time.Millisecond)
+		pulsarEnter()
+		time.Sleep(6 * time.Second) // dar tiempo a que valide el inicio de sesión
 	}
 
 	for intento := 1; intento <= 4; intento++ {

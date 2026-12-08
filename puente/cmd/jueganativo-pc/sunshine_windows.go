@@ -101,7 +101,10 @@ func configurarSunshine(nombre string) {
 	if _, err := os.Stat(exe); err != nil {
 		exe, _ = os.Executable()
 	}
-	titulo := strings.ReplaceAll(r.Nombre, "-", " ")
+	titulo := r.Titulo
+	if titulo == "" {
+		titulo = strings.ReplaceAll(r.Nombre, "-", " ")
+	}
 	app := map[string]any{
 		"name":        titulo,
 		"detached":    []any{comandoSunshine(exe, r.Nombre)},
@@ -142,6 +145,7 @@ func configurarSunshine(nombre string) {
 		"• Al elegir \"Cerrar el juego\" en el celular, se cierra en la PC.\n"+
 		"• Al elegir \"Pausar\", sigue abierto y lo retomas al instante.\n\n"+
 		"En el celular: entra a tu PC, mantén presionado el juego y elige \"Crear acceso directo\".\n"+
+		"En esta PC también quedó un ícono en el escritorio con el mismo menú de perfiles.\n"+
 		"Si quieres portada, agrégala en Sunshine › Aplicaciones.", titulo), false)
 }
 
