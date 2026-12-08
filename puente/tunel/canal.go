@@ -27,10 +27,24 @@ type canal struct {
 	mu       sync.Mutex
 	limite   time.Time
 	cambioLi chan struct{}
+
+	// Direcciones guardadas al crear el canal: cuando la conexión ICE falla, conn.LocalAddr()
+	// devuelve nil y quic-go (multiplexer.RemoveConn) se cae al pedirla.
+	local, remota net.Addr
+}
+
+// dirFija reemplaza una dirección ausente por una válida para que nadie reciba nil.
+func dirFija(a net.Addr) net.Addr {
+	if a == nil {
+		return &net.UDPAddr{IP: net.IPv4zero}
+	}
+	return a
 }
 
 func nuevoCanal(conn *ice.Conn) *canal {
 	c := &canal{
+		local:    dirFija(conn.LocalAddr()),
+		remota:   dirFija(conn.RemoteAddr()),
 		conn:     conn,
 		quicIn:   make(chan []byte, 1024),
 		cerrado:  make(chan struct{}),
@@ -93,7 +107,7 @@ func (c *canal) ReadFrom(p []byte) (int, net.Addr, error) {
 		}
 		select {
 		case b := <-c.quicIn:
-			return copy(p, b), c.conn.RemoteAddr(), nil
+			return copy(p, b), c.remota, nil
 		case <-c.cerrado:
 			return 0, nil, net.ErrClosed
 		case <-temporizador:
@@ -119,7 +133,7 @@ func (c *canal) Close() error {
 	return nil
 }
 
-func (c *canal) LocalAddr() net.Addr { return c.conn.LocalAddr() }
+func (c *canal) LocalAddr() net.Addr { return c.local }
 
 func (c *canal) SetDeadline(t time.Time) error { return c.SetReadDeadline(t) }
 

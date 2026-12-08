@@ -783,6 +783,7 @@ func iniciarJuego(nombre string) {
 		}
 		fase("iniciando", "Iniciando el juego…")
 		log.Printf("clic en Iniciar (intento %d)", intento)
+		diagnosticarClic(lanz, r.ClicX, r.ClicY, intento)
 		clicEn(lanz, r.ClicX, r.ClicY)
 		fin := time.Now().Add(25 * time.Second)
 		for time.Now().Before(fin) {
@@ -796,6 +797,39 @@ func iniciarJuego(nombre string) {
 	}
 	log.Println("el juego no se abrió tras 4 intentos")
 	fase("error", "El juego no se abrió. Revisa el launcher en pantalla.")
+}
+
+// diagnosticarClic deja en el registro (y en una captura) qué hay en pantalla antes de hacer
+// clic en Iniciar: si otra ventana tapa el botón o el launcher no está al frente, se ve aquí.
+func diagnosticarClic(lanz ventana, fx, fy float64, intento int) {
+	alFrente(lanz.hwnd)
+	time.Sleep(400 * time.Millisecond)
+	v := datosVentana(lanz.hwnd)
+	p := puntoW{X: v.r.Left + int32(fx*float64(v.r.Right-v.r.Left)), Y: v.r.Top + int32(fy*float64(v.r.Bottom-v.r.Top))}
+	bajo := ventanaBajo(p)
+	fg, _, _ := pGetForegroundWindow.Call()
+	frente := datosVentana(fg)
+	log.Printf("  launcher %q en (%d,%d)-(%d,%d); clic en (%d,%d)", v.titulo, v.r.Left, v.r.Top, v.r.Right, v.r.Bottom, p.X, p.Y)
+	if bajo.hwnd != lanz.hwnd {
+		log.Printf("  ¡el punto del clic lo tapa otra ventana!: %q (%s)", bajo.titulo, filepath.Base(bajo.ruta))
+	}
+	if fg != lanz.hwnd {
+		log.Printf("  al frente está otra ventana: %q (%s)", frente.titulo, filepath.Base(frente.ruta))
+	}
+	dir := filepath.Join(carpeta(), "diagnostico")
+	_ = os.MkdirAll(dir, 0o700)
+	archivo := filepath.Join(dir, fmt.Sprintf("intento-%d.png", intento))
+	guion := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;" +
+		"$b=[Windows.Forms.SystemInformation]::VirtualScreen;" +
+		"$i=New-Object Drawing.Bitmap $b.Width,$b.Height;" +
+		"$g=[Drawing.Graphics]::FromImage($i);$g.CopyFromScreen($b.Left,$b.Top,0,0,$b.Size);" +
+		"$i.Save($env:JN_ARCHIVO,[Drawing.Imaging.ImageFormat]::Png)"
+	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", guion)
+	cmd.Env = append(os.Environ(), "JN_ARCHIVO="+archivo)
+	ocultarVentana(cmd)
+	if err := cmd.Run(); err == nil {
+		log.Printf("  captura: %s", archivo)
+	}
 }
 
 // asegurarServicio abre el servicio si no está corriendo. -iniciar corre como administrador
