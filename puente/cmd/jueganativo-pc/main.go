@@ -100,13 +100,30 @@ func servicio() {
 	if err != nil {
 		log.Fatal("clave inválida: ", err)
 	}
-	log.Println("servicio iniciado; esperando al celular")
+	destino := ipDeRedLocal()
+	log.Printf("servicio iniciado; esperando al celular (Sunshine en %s)", destino)
 	_ = tunel.EjecutarPC(context.Background(), tunel.Opciones{
-		URLSenal: urlSenal,
-		Sala:     c.Vinculo.Sala,
-		Clave:    clave,
-		Log:      func(s string) { log.Println(s) },
+		URLSenal:    urlSenal,
+		Sala:        c.Vinculo.Sala,
+		Clave:       clave,
+		DestinoHost: destino,
+		Log:         func(s string) { log.Println(s) },
 	})
+}
+
+// ipDeRedLocal devuelve la IP de la PC en su red (la misma que usaba Tailscale o el Wi‑Fi).
+// Entregar el tráfico a Sunshine por esa IP, y no por 127.0.0.1, evita choques con otros
+// programas o copias de Sunshine escuchando solo en la dirección interna.
+func ipDeRedLocal() string {
+	c, err := net.Dial("udp", "1.1.1.1:80") // no envía nada: solo elige la interfaz de salida
+	if err != nil {
+		return "127.0.0.1"
+	}
+	defer c.Close()
+	if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP.To4() != nil && !a.IP.IsLoopback() {
+		return a.IP.String()
+	}
+	return "127.0.0.1"
 }
 
 func servicioCorriendo() bool {
