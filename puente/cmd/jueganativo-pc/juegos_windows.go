@@ -652,6 +652,7 @@ func iniciarJuego(nombre string) {
 		return
 	}
 	log.Printf("iniciando %s", r.Nombre)
+	asegurarServicio() // sin él no hay pantalla de carga ni elección de cuenta del celular
 	fase := func(f, m string) { avisarFase(r.Nombre, f, m) }
 	go prepararPC() // permisos de red y ajustes de Sunshine (corre como administrador)
 
@@ -795,6 +796,31 @@ func iniciarJuego(nombre string) {
 	}
 	log.Println("el juego no se abrió tras 4 intentos")
 	fase("error", "El juego no se abrió. Revisa el launcher en pantalla.")
+}
+
+// asegurarServicio abre el servicio si no está corriendo. -iniciar corre como administrador
+// (lo lanza Sunshine), así que el servicio se abre con permisos normales (runas /trustlevel)
+// para que luego se pueda actualizar sin pedir permisos.
+func asegurarServicio() {
+	if servicioCorriendo() {
+		return
+	}
+	log.Println("el servicio no estaba corriendo: se abre")
+	exe := filepath.Join(carpeta(), nombreArchivo)
+	if _, err := os.Stat(exe); err != nil {
+		exe, _ = os.Executable()
+	}
+	cmd := exec.Command("runas", "/trustlevel:0x20000", `"`+exe+`" -servicio`)
+	ocultarVentana(cmd)
+	if cmd.Start() != nil {
+		cmd = exec.Command(exe, "-servicio")
+		ocultarVentana(cmd)
+		_ = cmd.Start()
+	}
+	for i := 0; i < 20 && !servicioCorriendo(); i++ {
+		time.Sleep(250 * time.Millisecond)
+	}
+	time.Sleep(time.Second) // que abra también el puerto de estado
 }
 
 // ---------------- inicio pendiente (esperando en el menú de perfiles) ----------------

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
@@ -57,7 +58,7 @@ func EjecutarPC(ctx context.Context, o Opciones) error {
 		return errors.New("falta la clave de vinculación")
 	}
 	for ctx.Err() == nil {
-		if err := sesionPC(ctx, &o); err != nil {
+		if err := sesionPCProtegida(ctx, &o); err != nil {
 			o.Log("sesión terminada: " + err.Error())
 		}
 		select {
@@ -66,6 +67,18 @@ func EjecutarPC(ctx context.Context, o Opciones) error {
 		}
 	}
 	return ctx.Err()
+}
+
+// sesionPCProtegida convierte un fallo interno de la sesión en un error normal (y lo registra
+// con su detalle), para que el servicio siga esperando al celular en vez de cerrarse.
+func sesionPCProtegida(ctx context.Context, o *Opciones) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			o.Log(fmt.Sprintf("fallo interno en la sesión: %v\n%s", r, debug.Stack()))
+			err = fmt.Errorf("fallo interno: %v", r)
+		}
+	}()
+	return sesionPC(ctx, o)
 }
 
 func sesionPC(ctx context.Context, o *Opciones) error {

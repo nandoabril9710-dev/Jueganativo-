@@ -81,18 +81,55 @@ func abrirRegistro() *os.File {
 	if err != nil {
 		return nil
 	}
-	log.SetOutput(io.MultiWriter(f, os.Stderr))
+	if os.Getenv(varHijo) != "" {
+		log.SetOutput(f) // la salida de errores del hijo ya la guarda el vigilante en este archivo
+	} else {
+		log.SetOutput(io.MultiWriter(f, os.Stderr))
+	}
 	return f
 }
 
 // ---------------------------------------------------------------------------
 
-func servicio() {
+const varHijo = "JUEGANATIVO_SERVICIO_HIJO"
+
+// servicioVigilado es lo que corre con -servicio: ejecuta el servicio real en un proceso hijo
+// y lo vuelve a abrir si se cae (por ejemplo, un fallo interno cuando se corta la conexión
+// directa). Lo que el hijo escriba al caerse (el detalle del fallo) queda en puente.log.
+func servicioVigilado() {
 	bloqueo, err := net.Listen("tcp", puertoBloqueo)
 	if err != nil {
 		return // ya hay un servicio corriendo
 	}
 	defer bloqueo.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		servicio()
+		return
+	}
+	for {
+		f, _ := os.OpenFile(filepath.Join(carpeta(), "puente.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		cmd := exec.Command(exe, "-servicio-hijo")
+		cmd.Env = append(os.Environ(), varHijo+"=1")
+		ocultarVentana(cmd)
+		if f != nil {
+			cmd.Stdout, cmd.Stderr = f, f
+		}
+		inicio := time.Now()
+		err := cmd.Run()
+		if f != nil {
+			fmt.Fprintf(f, "%s el servicio se detuvo (%v); se vuelve a abrir\n", time.Now().Format("2006/01/02 15:04:05"), err)
+			_ = f.Close()
+		}
+		if time.Since(inicio) < 15*time.Second {
+			time.Sleep(10 * time.Second) // si se cae enseguida, no insistir tan rápido
+		} else {
+			time.Sleep(2 * time.Second)
+		}
+	}
+}
+
+func servicio() {
 	if f := abrirRegistro(); f != nil {
 		defer f.Close()
 	}
@@ -240,6 +277,7 @@ func vincular(c configuracion) {
 
 func main() {
 	esServicio := flag.Bool("servicio", false, "modo en segundo plano")
+	esHijo := flag.Bool("servicio-hijo", false, "uso interno: el servicio real, vigilado por -servicio")
 	desinstalar := flag.Bool("desinstalar", false, "quitar el arranque automático")
 	grabar := flag.Bool("grabar", false, "configurar el inicio automático de un juego")
 	iniciar := flag.String("iniciar", "", "abrir un juego configurado (lo usa Sunshine)")
@@ -253,6 +291,8 @@ func main() {
 	case *confSunshine != "":
 		configurarSunshine(*confSunshine)
 	case *esServicio:
+		servicioVigilado()
+	case *esHijo:
 		servicio()
 	case *iniciar != "":
 		iniciarJuego(*iniciar)

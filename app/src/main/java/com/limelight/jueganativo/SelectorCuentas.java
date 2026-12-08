@@ -79,12 +79,33 @@ public final class SelectorCuentas {
         final ProgressDialog espera = ProgressDialog.show(a, null, "Conectando con la PC…", true, false);
         enviar(a, host, clave, pedido("listar", app), r -> {
             cerrarSeguro(espera);
-            if (r == null || !r.ok || !r.login || r.abierto) {
+            if (r == null || !r.ok) {
+                sinRespuesta(a, host, app, r, iniciar, alCancelar);
+            } else if (!r.login || r.abierto) {
                 iniciar.run();
             } else {
                 mostrarMenu(a, host, clave, app, r.perfiles, iniciar, alCancelar);
             }
         });
+    }
+
+    /** La PC no contestó: no abrir el juego a ciegas (quedaría esperando en la pantalla de la PC). */
+    private static void sinRespuesta(final Activity a, final String host, final String app, Respuesta r,
+                                     final Runnable iniciar, final Runnable cancelar) {
+        if (a.isFinishing()) {
+            return;
+        }
+        String detalle = r != null && !r.error.isEmpty() ? r.error
+                : "No pude hablar con Jueganativo en la PC para elegir tu cuenta.\n\n"
+                + "Revisa que la PC esté encendida y con Jueganativo abierto, y vuelve a intentar.";
+        new AlertDialog.Builder(a)
+                .setTitle(app)
+                .setMessage(detalle)
+                .setPositiveButton("Reintentar", (d, i) -> antesDeIniciar(a, host, app, iniciar, cancelar))
+                .setNeutralButton("Abrir igual", (d, i) -> iniciar.run())
+                .setNegativeButton("Cancelar", (d, i) -> cancelar.run())
+                .setOnCancelListener(d -> cancelar.run())
+                .show();
     }
 
     private static void mostrarMenu(final Activity a, final String host, final String clave, final String app,
