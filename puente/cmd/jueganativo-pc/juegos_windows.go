@@ -1,0 +1,373 @@
+//go:build windows
+
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+var (
+	pEnumWindows               = user32.NewProc("EnumWindows")
+	pGetWindowThreadProcessId  = user32.NewProc("GetWindowThreadProcessId")
+	pIsWindowVisible           = user32.NewProc("IsWindowVisible")
+	pGetWindowRect             = user32.NewProc("GetWindowRect")
+	pGetWindowTextW            = user32.NewProc("GetWindowTextW")
+	pSetForegroundWindow       = user32.NewProc("SetForegroundWindow")
+	pShowWindow                = user32.NewProc("ShowWindow")
+	pIsIconic                  = user32.NewProc("IsIconic")
+	pSetCursorPos              = user32.NewProc("SetCursorPos")
+	pGetCursorPos              = user32.NewProc("GetCursorPos")
+	pSendInput                 = user32.NewProc("SendInput")
+	pGetAsyncKeyState          = user32.NewProc("GetAsyncKeyState")
+	pWindowFromPoint           = user32.NewProc("WindowFromPoint")
+	pGetAncestor               = user32.NewProc("GetAncestor")
+	pSetProcessDPIAware        = user32.NewProc("SetProcessDPIAware")
+	kernel32                   = syscall.NewLazyDLL("kernel32.dll")
+	pOpenProcess               = kernel32.NewProc("OpenProcess")
+	pQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
+	pCloseHandle               = kernel32.NewProc("CloseHandle")
+)
+
+type rectW struct{ Left, Top, Right, Bottom int32 }
+type puntoW struct{ X, Y int32 }
+
+type ventana struct {
+	hwnd   uintptr
+	pid    uint32
+	ruta   string
+	titulo string
+	r      rectW
+}
+
+func (v ventana) area() int64 {
+	return int64(v.r.Right-v.r.Left) * int64(v.r.Bottom-v.r.Top)
+}
+
+func init() { _, _, _ = pSetProcessDPIAware.Call() }
+
+func rutaProceso(pid uint32) string {
+	h, _, _ := pOpenProcess.Call(0x1000, 0, uintptr(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if h == 0 {
+		return ""
+	}
+	defer pCloseHandle.Call(h)
+	buf := make([]uint16, 1024)
+	n := uint32(len(buf))
+	r, _, _ := pQueryFullProcessImageName.Call(h, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n)))
+	if r == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:n])
+}
+
+func datosVentana(h uintptr) ventana {
+	v := ventana{hwnd: h}
+	_, _, _ = pGetWindowThreadProcessId.Call(h, uintptr(unsafe.Pointer(&v.pid)))
+	_, _, _ = pGetWindowRect.Call(h, uintptr(unsafe.Pointer(&v.r)))
+	t := make([]uint16, 256)
+	n, _, _ := pGetWindowTextW.Call(h, uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)))
+	v.titulo = syscall.UTF16ToString(t[:n])
+	v.ruta = rutaProceso(v.pid)
+	return v
+}
+
+var (
+	muEnum      sync.Mutex
+	encontradas []uintptr
+	llamadaEnum = syscall.NewCallback(func(h, _ uintptr) uintptr {
+		if vis, _, _ := pIsWindowVisible.Call(h); vis != 0 {
+			encontradas = append(encontradas, h)
+		}
+		return 1
+	})
+)
+
+// ventanasVisibles devuelve las ventanas principales visibles con su proceso.
+func ventanasVisibles() []ventana {
+	muEnum.Lock()
+	encontradas = nil
+	_, _, _ = pEnumWindows.Call(llamadaEnum, 0)
+	hs := append([]uintptr(nil), encontradas...)
+	muEnum.Unlock()
+	var res []ventana
+	for _, h := range hs {
+		v := datosVentana(h)
+		if v.area() > 0 {
+			res = append(res, v)
+		}
+	}
+	return res
+}
+
+// ventanaDe devuelve la ventana visible más grande del programa indicado.
+func ventanaDe(ruta string) (ventana, bool) {
+	var mejor ventana
+	ok := false
+	for _, v := range ventanasVisibles() {
+		if strings.EqualFold(v.ruta, ruta) && v.area() > mejor.area() {
+			mejor, ok = v, true
+		}
+	}
+	return mejor, ok
+}
+
+// --- entrada simulada ---
+
+type entradaW struct {
+	tipo  uint32
+	_     uint32
+	datos [32]byte
+}
+
+func teclaAlt(abajo bool) entradaW {
+	e := entradaW{tipo: 1}                           // INPUT_KEYBOARD
+	binary.LittleEndian.PutUint16(e.datos[0:], 0x12) // VK_MENU
+	if !abajo {
+		binary.LittleEndian.PutUint32(e.datos[4:], 0x2) // KEYEVENTF_KEYUP
+	}
+	return e
+}
+
+func boton(bandera uint32) entradaW {
+	e := entradaW{tipo: 0} // INPUT_MOUSE
+	binary.LittleEndian.PutUint32(e.datos[12:], bandera)
+	return e
+}
+
+func enviar(es ...entradaW) {
+	_, _, _ = pSendInput.Call(uintptr(len(es)), uintptr(unsafe.Pointer(&es[0])), unsafe.Sizeof(entradaW{}))
+}
+
+func alFrente(h uintptr) {
+	if min, _, _ := pIsIconic.Call(h); min != 0 {
+		_, _, _ = pShowWindow.Call(h, 9) // SW_RESTORE
+	}
+	// Truco habitual: una pulsación de Alt permite traer la ventana al frente
+	enviar(teclaAlt(true), teclaAlt(false))
+	_, _, _ = pSetForegroundWindow.Call(h)
+}
+
+func clicEn(v ventana, fx, fy float64) {
+	alFrente(v.hwnd)
+	time.Sleep(400 * time.Millisecond)
+	v = datosVentana(v.hwnd) // posición actual
+	x := v.r.Left + int32(fx*float64(v.r.Right-v.r.Left))
+	y := v.r.Top + int32(fy*float64(v.r.Bottom-v.r.Top))
+	_, _, _ = pSetCursorPos.Call(uintptr(x), uintptr(y))
+	time.Sleep(120 * time.Millisecond)
+	enviar(boton(0x2)) // izquierdo abajo
+	time.Sleep(60 * time.Millisecond)
+	enviar(boton(0x4)) // izquierdo arriba
+}
+
+func botonIzquierdoPresionado() bool {
+	r, _, _ := pGetAsyncKeyState.Call(0x01)
+	return r&0x8000 != 0
+}
+
+func esperarClic(limite time.Duration) (puntoW, bool) {
+	fin := time.Now().Add(limite)
+	for botonIzquierdoPresionado() && time.Now().Before(fin) { // soltar el clic del "Aceptar"
+		time.Sleep(20 * time.Millisecond)
+	}
+	for time.Now().Before(fin) {
+		if botonIzquierdoPresionado() {
+			var p puntoW
+			_, _, _ = pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+			return p, true
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return puntoW{}, false
+}
+
+func ventanaBajo(p puntoW) ventana {
+	arg := uintptr(uint32(p.X)) | uintptr(uint32(p.Y))<<32
+	h, _, _ := pWindowFromPoint.Call(arg)
+	if raiz, _, _ := pGetAncestor.Call(h, 2); raiz != 0 { // GA_ROOT
+		h = raiz
+	}
+	return datosVentana(h)
+}
+
+// ------------------------------- grabar -------------------------------
+
+func grabarReceta() {
+	defer registroRecetas()()
+	propio, _ := os.Executable()
+
+	avisar("Configurar el inicio automático — paso 1 de 3\n\n"+
+		"Abre el launcher del juego como lo haces siempre. Si pide iniciar sesión, hazlo "+
+		"(y marca \"recordar\" si existe la opción).\n\n"+
+		"Cuando el launcher esté listo para darle a Iniciar, toca Aceptar.", false)
+
+	avisar("Paso 2 de 3\n\n"+
+		"Después de tocar Aceptar, haz UN clic en el botón del launcher que inicia el juego "+
+		"(Iniciar, Start, Jugar…).\n\nTienes 2 minutos.", false)
+
+	antes := map[string]bool{}
+	for _, v := range ventanasVisibles() {
+		antes[strings.ToLower(v.ruta)] = true
+	}
+	p, ok := esperarClic(2 * time.Minute)
+	if !ok {
+		avisar("No detecté ningún clic. Vuelve a abrir Jueganativo para intentarlo de nuevo.", true)
+		return
+	}
+	lanz := ventanaBajo(p)
+	if lanz.ruta == "" || strings.EqualFold(lanz.ruta, propio) {
+		avisar("No pude identificar la ventana del launcher. Intenta de nuevo haciendo clic directamente en el botón.", true)
+		return
+	}
+	ancho, alto := float64(lanz.r.Right-lanz.r.Left), float64(lanz.r.Bottom-lanz.r.Top)
+	fx, fy := float64(p.X-lanz.r.Left)/ancho, float64(p.Y-lanz.r.Top)/alto
+	log.Printf("clic grabado en %s (%q) en %.3f, %.3f", lanz.ruta, lanz.titulo, fx, fy)
+
+	// Esperar a que aparezca una ventana grande de un programa nuevo: el juego
+	var juego ventana
+	fin := time.Now().Add(4 * time.Minute)
+	for time.Now().Before(fin) && juego.hwnd == 0 {
+		time.Sleep(time.Second)
+		for _, v := range ventanasVisibles() {
+			r := strings.ToLower(v.ruta)
+			if r == "" || antes[r] || strings.EqualFold(v.ruta, lanz.ruta) || strings.EqualFold(v.ruta, propio) {
+				continue
+			}
+			if v.r.Right-v.r.Left >= 640 && v.r.Bottom-v.r.Top >= 400 {
+				juego = v
+				break
+			}
+		}
+	}
+	if juego.hwnd == 0 {
+		avisar("Grabé el clic, pero no vi abrirse el juego en 4 minutos.\n\n"+
+			"Si el juego ya estaba abierto antes, ciérralo y vuelve a configurar.", true)
+		return
+	}
+	log.Printf("juego detectado: %s (%q)", juego.ruta, juego.titulo)
+
+	r := Receta{
+		Nombre:    nombreCorto(juego.titulo, juego.ruta),
+		Lanzador:  lanz.ruta,
+		ClicX:     fx,
+		ClicY:     fy,
+		Juego:     juego.ruta,
+		EsperaSeg: 8,
+	}
+	if err := guardarReceta(r); err != nil {
+		avisar("No se pudo guardar: "+err.Error(), true)
+		return
+	}
+	destino := filepath.Join(carpeta(), nombreArchivo)
+	if _, err := os.Stat(destino); err != nil {
+		destino = propio
+	}
+	cmd := comandoSunshine(destino, r.Nombre)
+	copiado := copiarAlPortapapeles(cmd) == nil
+
+	nota := "El comando ya está copiado: solo pégalo (Ctrl+V)."
+	if !copiado {
+		nota = "Copia este comando:\n" + cmd
+	}
+	avisar(fmt.Sprintf("¡Listo! Grabé el inicio de \"%s\".\n\n"+
+		"Paso 3 de 3 — en Sunshine (https://localhost:47990):\n"+
+		"1. Aplicaciones → Agregar nueva.\n"+
+		"2. Nombre: %s (y, si quieres, una imagen de portada).\n"+
+		"3. En \"Comandos independientes\" (Detached Commands) agrega el comando.\n"+
+		"4. Marca \"Ejecutar como administrador\" y guarda.\n\n%s\n\n"+
+		"Después, en el celular, entra a tu PC, mantén presionado el juego y elige "+
+		"\"Crear acceso directo\".", juego.titulo, juego.titulo, nota), false)
+}
+
+// ------------------------------- iniciar -------------------------------
+
+func iniciarJuego(nombre string) {
+	defer registroRecetas()()
+	r, err := buscarReceta(nombre)
+	if err != nil {
+		log.Println(err)
+		return
+	}
+	log.Printf("iniciando %s", r.Nombre)
+
+	if v, ok := ventanaDe(r.Juego); ok {
+		log.Println("el juego ya estaba abierto: al frente")
+		alFrente(v.hwnd)
+		return
+	}
+
+	lanz, ok := ventanaDe(r.Lanzador)
+	if !ok {
+		cmd := exec.Command(r.Lanzador)
+		cmd.Dir = filepath.Dir(r.Lanzador)
+		if err := cmd.Start(); err != nil {
+			log.Printf("no se pudo abrir el launcher: %v", err)
+			if errors.Is(err, syscall.Errno(740)) {
+				log.Println("el launcher pide administrador: marca \"Ejecutar como administrador\" en Sunshine")
+			}
+			return
+		}
+		fin := time.Now().Add(90 * time.Second)
+		for !ok && time.Now().Before(fin) {
+			time.Sleep(500 * time.Millisecond)
+			lanz, ok = ventanaDe(r.Lanzador)
+		}
+		if !ok {
+			log.Println("el launcher no mostró su ventana")
+			return
+		}
+		log.Println("launcher abierto; esperando a que cargue")
+		time.Sleep(time.Duration(r.EsperaSeg) * time.Second)
+	}
+
+	for intento := 1; intento <= 4; intento++ {
+		if v, ok := ventanaDe(r.Lanzador); ok {
+			lanz = v
+		}
+		log.Printf("clic en Iniciar (intento %d)", intento)
+		clicEn(lanz, r.ClicX, r.ClicY)
+		fin := time.Now().Add(25 * time.Second)
+		for time.Now().Before(fin) {
+			time.Sleep(500 * time.Millisecond)
+			if v, ok := ventanaDe(r.Juego); ok {
+				log.Println("juego abierto")
+				time.Sleep(time.Second)
+				alFrente(v.hwnd)
+				return
+			}
+		}
+	}
+	log.Println("el juego no se abrió tras 4 intentos")
+}
+
+func copiarAlPortapapeles(texto string) error {
+	cmd := exec.Command("powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JN_TEXTO")
+	cmd.Env = append(os.Environ(), "JN_TEXTO="+texto)
+	ocultarVentana(cmd)
+	return cmd.Run()
+}
+
+// preguntar muestra Sí/No/Cancelar y devuelve "si", "no" o "cancelar".
+func preguntar(texto string) string {
+	t, _ := syscall.UTF16PtrFromString(texto)
+	c, _ := syscall.UTF16PtrFromString(tituloVentanas)
+	r, _, _ := pMessageBox.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), 0x3|0x20|0x40000)
+	switch r {
+	case 6:
+		return "si"
+	case 7:
+		return "no"
+	}
+	return "cancelar"
+}

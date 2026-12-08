@@ -226,15 +226,22 @@ func vincular(c configuracion) {
 func main() {
 	esServicio := flag.Bool("servicio", false, "modo en segundo plano")
 	desinstalar := flag.Bool("desinstalar", false, "quitar el arranque automático")
+	grabar := flag.Bool("grabar", false, "configurar el inicio automático de un juego")
+	iniciar := flag.String("iniciar", "", "abrir un juego configurado (lo usa Sunshine)")
 	flag.Parse()
 
 	switch {
 	case *esServicio:
 		servicio()
+	case *iniciar != "":
+		iniciarJuego(*iniciar)
+	case *grabar:
+		grabarReceta()
 	case *desinstalar:
 		_ = arranqueAutomatico("", false)
 		avisar("Jueganativo ya no arrancará con Windows.", false)
 	default:
+		_, errPrevia := cargarConfig()
 		c := configuracionOCrear()
 		exe, err := instalar()
 		if err != nil {
@@ -246,6 +253,19 @@ func main() {
 		if err := iniciarServicio(exe); err != nil {
 			avisar("No se pudo iniciar el servicio: "+err.Error(), true)
 		}
-		vincular(c)
+		if errPrevia != nil {
+			vincular(c) // primera vez: vincular el celular
+			return
+		}
+		switch preguntar("Jueganativo está funcionando.\n\n" +
+			"¿Qué quieres hacer?\n\n" +
+			"Sí  →  Configurar el inicio automático de un juego\n" +
+			"No  →  Vincular otro celular\n" +
+			"Cancelar  →  Nada, salir") {
+		case "si":
+			grabarReceta()
+		case "no":
+			vincular(c)
+		}
 	}
 }
