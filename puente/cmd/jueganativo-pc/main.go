@@ -228,9 +228,15 @@ func main() {
 	desinstalar := flag.Bool("desinstalar", false, "quitar el arranque automático")
 	grabar := flag.Bool("grabar", false, "configurar el inicio automático de un juego")
 	iniciar := flag.String("iniciar", "", "abrir un juego configurado (lo usa Sunshine)")
+	cerrar := flag.String("cerrar", "", "cerrar un juego configurado (lo usa Sunshine)")
+	confSunshine := flag.String("configurar-sunshine", "", "agregar un juego configurado a Sunshine")
 	flag.Parse()
 
 	switch {
+	case *cerrar != "":
+		cerrarJuego(*cerrar)
+	case *confSunshine != "":
+		configurarSunshine(*confSunshine)
 	case *esServicio:
 		servicio()
 	case *iniciar != "":

@@ -112,6 +112,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
+    private String jnHost, jnUniqueId;
+    private int jnPort, jnHttpsPort;
+    private X509Certificate jnServerCert;
+    private boolean jnSaliendo;
     private com.limelight.jueganativo.ControlesOverlay controlesOverlay;
 
     private PreferenceConfiguration prefConfig;
@@ -321,6 +325,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         app = new NvApp(appName != null ? appName : "app", appId, appSupportsHdr);
 
+        // Jueganativo: datos para poder cerrar el juego desde el menú de salida
+        jnHost = host;
+        jnPort = port;
+        jnHttpsPort = httpsPort;
+        jnUniqueId = uniqueId;
+
         X509Certificate serverCert = null;
         try {
             if (derCertData != null) {
@@ -330,6 +340,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         } catch (CertificateException e) {
             e.printStackTrace();
         }
+        jnServerCert = serverCert;
 
         if (appId == StreamConfiguration.INVALID_APP_ID) {
             finish();
@@ -1153,6 +1164,64 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         finish();
+    }
+
+    // --------------------- Jueganativo: menú de salida ---------------------
+
+    @Override
+    public void onBackPressed() {
+        if (jnSaliendo) {
+            return;
+        }
+        String[] opciones = {
+                "Pausar y salir (el juego sigue abierto en la PC)",
+                "Cerrar el juego y salir",
+                "Seguir jugando"
+        };
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Salir de " + (app != null ? app.getAppName() : "el juego"))
+                .setItems(opciones, (d, cual) -> {
+                    if (cual == 0) {
+                        // Quick resume: solo nos desconectamos; al volver se retoma al instante
+                        jnSaliendo = true;
+                        finish();
+                    } else if (cual == 1) {
+                        cerrarJuegoYSalir();
+                    }
+                })
+                .show();
+    }
+
+    private void cerrarJuegoYSalir() {
+        jnSaliendo = true;
+        final android.app.ProgressDialog progreso = new android.app.ProgressDialog(this);
+        progreso.setMessage("Cerrando el juego en la PC…");
+        progreso.setCancelable(false);
+        progreso.show();
+        new Thread(() -> {
+            String error = null;
+            try {
+                // Primero cortamos la transmisión; después pedimos a Sunshine que cierre la sesión.
+                // Sunshine ejecuta el comando "deshacer" de la app, que cierra el juego.
+                runOnUiThread(this::stopConnection);
+                Thread.sleep(500);
+                NvHTTP http = new NvHTTP(new ComputerDetails.AddressTuple(jnHost, jnPort), jnHttpsPort,
+                        jnUniqueId, jnServerCert, PlatformBinding.getCryptoProvider(Game.this));
+                if (!http.quitApp()) {
+                    error = "La PC no aceptó cerrar el juego.";
+                }
+            } catch (Exception e) {
+                error = "No se pudo cerrar el juego: " + e.getMessage();
+            }
+            final String mensaje = error;
+            runOnUiThread(() -> {
+                progreso.dismiss();
+                if (mensaje != null) {
+                    Toast.makeText(Game.this, mensaje, Toast.LENGTH_LONG).show();
+                }
+                finish();
+            });
+        }, "CerrarJuego").start();
     }
 
     private void setInputGrabState(boolean grab) {

@@ -276,25 +276,30 @@ func grabarReceta() {
 		avisar("No se pudo guardar: "+err.Error(), true)
 		return
 	}
+	if preguntar(fmt.Sprintf("¡Grabé el inicio de \"%s\"!\n\n"+
+		"¿Lo agrego ahora a Sunshine automáticamente?\n"+
+		"(Windows te pedirá permiso de administrador y Sunshine se reiniciará.)\n\n"+
+		"Sí  →  agregarlo solo\nNo  →  lo agrego yo a mano", juego.titulo)) == "si" {
+		if err := pedirAdministrador(fmt.Sprintf(`-configurar-sunshine "%s"`, r.Nombre)); err == nil {
+			return
+		}
+	}
 	destino := filepath.Join(carpeta(), nombreArchivo)
 	if _, err := os.Stat(destino); err != nil {
 		destino = propio
 	}
 	cmd := comandoSunshine(destino, r.Nombre)
 	copiado := copiarAlPortapapeles(cmd) == nil
-
-	nota := "El comando ya está copiado: solo pégalo (Ctrl+V)."
+	nota := "El comando para iniciar ya está copiado: solo pégalo (Ctrl+V)."
 	if !copiado {
-		nota = "Copia este comando:\n" + cmd
+		nota = "Comando para iniciar:\n" + cmd
 	}
-	avisar(fmt.Sprintf("¡Listo! Grabé el inicio de \"%s\".\n\n"+
-		"Paso 3 de 3 — en Sunshine (https://localhost:47990):\n"+
-		"1. Aplicaciones → Agregar nueva.\n"+
-		"2. Nombre: %s (y, si quieres, una imagen de portada).\n"+
-		"3. En \"Comandos independientes\" (Detached Commands) agrega el comando.\n"+
-		"4. Marca \"Ejecutar como administrador\" y guarda.\n\n%s\n\n"+
-		"Después, en el celular, entra a tu PC, mantén presionado el juego y elige "+
-		"\"Crear acceso directo\".", juego.titulo, juego.titulo, nota), false)
+	avisar(fmt.Sprintf("Para agregarlo a mano en Sunshine (https://localhost:47990):\n"+
+		"1. Aplicaciones → Agregar nueva. Nombre: %s\n"+
+		"2. En \"Comandos independientes\" pega el comando para iniciar.\n"+
+		"3. En \"Comandos de preparación\", en Deshacer, pon:\n   \"%s\" -cerrar \"%s\"\n"+
+		"4. Marca \"Ejecutar como administrador\" y guarda.\n\n%s",
+		juego.titulo, destino, r.Nombre, nota), false)
 }
 
 // ----------------------- detección de actualizaciones -----------------------
