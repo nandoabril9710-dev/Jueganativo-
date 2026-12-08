@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -143,6 +144,10 @@ func instalar() (string, error) {
 		return "", err
 	}
 	destino := filepath.Join(carpeta(), nombreArchivo)
+	if !mismoArchivo(origen, destino) && mismoContenido(origen, destino) {
+		// Es la misma versión (p. ej. abierta otra vez desde Descargas): no hay nada que copiar
+		return destino, arranqueAutomatico(destino, true)
+	}
 	if !mismoArchivo(origen, destino) && servicioCorriendo() {
 		// Actualización: cerrar la versión anterior para poder reemplazarla
 		detenerOtrasCopias()
@@ -152,7 +157,9 @@ func instalar() (string, error) {
 	}
 	if !mismoArchivo(origen, destino) && !servicioCorriendo() {
 		if err := copiar(origen, destino); err != nil {
-			return "", err
+			_ = os.Remove(destino + ".nuevo")
+			return "", fmt.Errorf("la versión instalada está en uso (¿un juego o el menú de perfiles abierto "+
+				"desde el celular?). Ciérralo y vuelve a abrir Jueganativo.\n\nDetalle: %w", err)
 		}
 	} else if !mismoArchivo(origen, destino) {
 		if _, err := os.Stat(destino); err != nil {
@@ -169,6 +176,13 @@ func mismoArchivo(a, b string) bool {
 	ia, err1 := os.Stat(a)
 	ib, err2 := os.Stat(b)
 	return err1 == nil && err2 == nil && os.SameFile(ia, ib)
+}
+
+// mismoContenido compara dos archivos byte a byte.
+func mismoContenido(a, b string) bool {
+	da, err1 := os.ReadFile(a)
+	db, err2 := os.ReadFile(b)
+	return err1 == nil && err2 == nil && bytes.Equal(da, db)
 }
 
 func copiar(origen, destino string) error {

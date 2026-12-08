@@ -33,6 +33,7 @@ func cerrarJuego(nombre string) {
 		return
 	}
 	log.Printf("cerrando %s", r.Nombre)
+	detenerInicioPendiente(r.Nombre) // si el celular se fue mientras el menú de perfiles estaba abierto
 	for _, ruta := range []string{r.Juego, r.Lanzador} {
 		for _, v := range ventanasVisibles() {
 			if strings.EqualFold(v.ruta, ruta) {

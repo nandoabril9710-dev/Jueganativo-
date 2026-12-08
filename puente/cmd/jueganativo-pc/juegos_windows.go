@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -676,7 +677,10 @@ func iniciarJuego(nombre string) {
 
 	// Perfiles: elegir con quién se juega (solo si el juego pide ID y contraseña)
 	manual := false
+	detenerInicioPendiente(r.Nombre) // un inicio anterior que se quedó en el menú de perfiles
 	if r.Login {
+		marcarInicioPendiente(r.Nombre)
+		defer quitarInicioPendiente(r.Nombre)
 		titulo := r.Titulo
 		if titulo == "" {
 			titulo = r.Nombre
@@ -706,6 +710,7 @@ func iniciarJuego(nombre string) {
 				return
 			}
 		}
+		quitarInicioPendiente(r.Nombre) // ya salió del menú: -cerrar no debe matar el launcher por esta vía
 		if perfil != nil {
 			log.Printf("perfil elegido: %s", perfil.Nombre)
 		} else {
@@ -766,6 +771,50 @@ func iniciarJuego(nombre string) {
 	}
 	log.Println("el juego no se abrió tras 4 intentos")
 	fase("error", "El juego no se abrió. Revisa el launcher en pantalla.")
+}
+
+// ---------------- inicio pendiente (esperando en el menú de perfiles) ----------------
+//
+// Si el celular se desconecta mientras el menú de perfiles está abierto, Sunshine ejecuta
+// -cerrar, pero el -iniciar seguía esperando para siempre y bloqueaba el .exe instalado.
+// Mientras el menú está abierto se guarda el PID en un archivo para poder cerrarlo.
+
+func rutaPendiente(nombre string) string {
+	return filepath.Join(carpeta(), "iniciando-"+nombreCorto(nombre, "")+".pid")
+}
+
+func marcarInicioPendiente(nombre string) {
+	_ = os.WriteFile(rutaPendiente(nombre), []byte(strconv.Itoa(os.Getpid())), 0o600)
+}
+
+// quitarInicioPendiente borra la marca solo si es de este proceso.
+func quitarInicioPendiente(nombre string) {
+	if datos, err := os.ReadFile(rutaPendiente(nombre)); err == nil &&
+		strings.TrimSpace(string(datos)) == strconv.Itoa(os.Getpid()) {
+		_ = os.Remove(rutaPendiente(nombre))
+	}
+}
+
+// detenerInicioPendiente cierra un -iniciar del mismo juego que siga en el menú de perfiles,
+// junto con su menú (PowerShell).
+func detenerInicioPendiente(nombre string) {
+	ruta := rutaPendiente(nombre)
+	datos, err := os.ReadFile(ruta)
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(datos)))
+	if err != nil || pid == os.Getpid() {
+		return
+	}
+	if strings.EqualFold(filepath.Base(rutaProceso(uint32(pid))), nombreArchivo) {
+		cmd := exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid))
+		ocultarVentana(cmd)
+		if cmd.Run() == nil {
+			log.Printf("se cerró un inicio anterior que seguía en el menú de perfiles (PID %d)", pid)
+		}
+	}
+	_ = os.Remove(ruta)
 }
 
 // iniciarSesionEnJuego escribe el ID y la contraseña del perfil en la pantalla de inicio del juego.
