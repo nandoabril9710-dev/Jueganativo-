@@ -37,15 +37,17 @@ jobs:
       - name: Instalar Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: '1.27'
           cache: false
 
       - name: Compilar el puente directo para Android
         working-directory: puente
         run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
-          go get golang.org/x/mobile/bind
+          # gomobile fijo: @latest cambia solo y exige Go nuevo (rompió la compilación el 2026-12-08)
+          GOMOBILE=v0.0.0-20261202152028-1141fba19917
+          go install golang.org/x/mobile/cmd/gomobile@$GOMOBILE
+          go install golang.org/x/mobile/cmd/gobind@$GOMOBILE
+          go get golang.org/x/mobile/bind@$GOMOBILE
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
           gomobile init
           mkdir -p ../app/libs
