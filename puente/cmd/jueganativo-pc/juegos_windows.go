@@ -268,26 +268,46 @@ func grabarReceta() {
 	fx, fy := fraccion(lanz, p)
 	log.Printf("clic grabado en %s (%q) en %.3f, %.3f", lanz.ruta, lanz.titulo, fx, fy)
 
-	// Esperar a que aparezca una ventana grande de un programa nuevo: el juego
+	// Esperar a que aparezca una ventana grande de un programa nuevo: el juego.
+	// Algunos launchers abren otras ventanas antes (actualizador, ventana principal),
+	// así que preguntamos al usuario si la ventana detectada es realmente el juego.
+	descartadas := map[string]bool{}
 	var juego ventana
-	fin := time.Now().Add(4 * time.Minute)
+	fin := time.Now().Add(6 * time.Minute)
 	for time.Now().Before(fin) && juego.hwnd == 0 {
 		time.Sleep(time.Second)
+		var candidata ventana
 		for _, v := range ventanasVisibles() {
 			r := strings.ToLower(v.ruta)
-			if r == "" || antes[r] || strings.EqualFold(v.ruta, lanz.ruta) || strings.EqualFold(v.ruta, propio) {
+			if r == "" || antes[r] || descartadas[r] || strings.EqualFold(v.ruta, lanz.ruta) || strings.EqualFold(v.ruta, propio) {
 				continue
 			}
-			if v.r.Right-v.r.Left >= 640 && v.r.Bottom-v.r.Top >= 400 {
-				juego = v
-				break
+			if v.r.Right-v.r.Left >= 640 && v.r.Bottom-v.r.Top >= 400 && v.area() > candidata.area() {
+				candidata = v
 			}
 		}
-	}
-	if juego.hwnd == 0 {
-		avisar("Grabé el clic, pero no vi abrirse el juego en 4 minutos.\n\n"+
-			"Si el juego ya estaba abierto antes, ciérralo y vuelve a configurar.", true)
-		return
+		if candidata.hwnd == 0 {
+			continue
+		}
+		time.Sleep(2 * time.Second) // que termine de abrir y tenga su título final
+		candidata = datosVentana(candidata.hwnd)
+		titulo := candidata.titulo
+		if titulo == "" {
+			titulo = "(sin título)"
+		}
+		switch preguntar(fmt.Sprintf("Se abrió esta ventana:\n\n   %s\n   (%s)\n\n"+
+			"¿Es el JUEGO ya abierto?\n\n"+
+			"Sí  →  es el juego\n"+
+			"No  →  todavía no (es el launcher u otra ventana): sigo esperando\n"+
+			"Cancelar  →  dejar de configurar", titulo, filepath.Base(candidata.ruta))) {
+		case "si":
+			juego = candidata
+		case "no":
+			descartadas[strings.ToLower(candidata.ruta)] = true
+			log.Printf("descartada: %s", candidata.ruta)
+		default:
+			return
+		}
 	}
 	log.Printf("juego detectado: %s (%q)", juego.ruta, juego.titulo)
 
@@ -305,6 +325,7 @@ func grabarReceta() {
 		ClaveY:    cy,
 		Titulo:    juego.titulo,
 	}
+	quitarRecetasDelLanzador(r.Lanzador, r.Nombre) // una configuración anterior equivocada
 	if err := guardarReceta(r); err != nil {
 		avisar("No se pudo guardar: "+err.Error(), true)
 		return

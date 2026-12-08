@@ -109,3 +109,17 @@ func registroRecetas() func() {
 func comandoSunshine(exe, nombre string) string {
 	return fmt.Sprintf(`"%s" -iniciar "%s"`, exe, nombre)
 }
+
+// quitarRecetasDelLanzador borra recetas anteriores grabadas con el mismo launcher.
+func quitarRecetasDelLanzador(lanzador, salvo string) {
+	var quedan []Receta
+	for _, r := range cargarRecetas() {
+		if strings.EqualFold(r.Lanzador, lanzador) && !strings.EqualFold(r.Nombre, salvo) {
+			log.Printf("se reemplaza la configuración anterior %q", r.Nombre)
+			continue
+		}
+		quedan = append(quedan, r)
+	}
+	datos, _ := json.MarshalIndent(quedan, "", "  ")
+	_ = os.WriteFile(rutaRecetas(), datos, 0o600)
+}

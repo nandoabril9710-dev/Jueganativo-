@@ -113,9 +113,17 @@ func configurarSunshine(nombre string) {
 		"auto-detach": true,
 		"wait-all":    true,
 	}
+	vigentes := map[string]bool{}
+	for _, rr := range cargarRecetas() {
+		vigentes[strings.ToLower(rr.Nombre)] = true
+	}
 	apps, _ := cfg["apps"].([]any)
 	nuevas := []any{}
 	for _, a := range apps {
+		if m, ok := a.(map[string]any); ok && appHuerfana(m, vigentes) {
+			log.Printf("Sunshine: se quita la app anterior %q", fmt.Sprint(m["name"]))
+			continue
+		}
 		if m, ok := a.(map[string]any); ok && strings.EqualFold(fmt.Sprint(m["name"]), titulo) {
 			if img, ok := m["image-path"]; ok {
 				app["image-path"] = img // conservar la portada que ya tenía
@@ -161,4 +169,21 @@ func pedirAdministrador(args string) error {
 		return fmt.Errorf("no se concedió el permiso (código %d)", r)
 	}
 	return nil
+}
+
+// appHuerfana dice si una app de Sunshine la creó Jueganativo para un juego que ya no existe.
+func appHuerfana(app map[string]any, vigentes map[string]bool) bool {
+	cmds, _ := app["detached"].([]any)
+	for _, c := range cmds {
+		t := fmt.Sprint(c)
+		i := strings.Index(t, nombreArchivo+`" -iniciar "`)
+		if i < 0 {
+			continue
+		}
+		resto := t[i+len(nombreArchivo+`" -iniciar "`):]
+		if j := strings.Index(resto, `"`); j > 0 && !vigentes[strings.ToLower(resto[:j])] {
+			return true
+		}
+	}
+	return false
 }
