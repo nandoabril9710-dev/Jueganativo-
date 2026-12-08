@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,6 +38,12 @@ var (
 	pOpenProcess               = kernel32.NewProc("OpenProcess")
 	pQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
 	pCloseHandle               = kernel32.NewProc("CloseHandle")
+	pCreateToolhelp32Snapshot  = kernel32.NewProc("CreateToolhelp32Snapshot")
+	pProcess32FirstW           = kernel32.NewProc("Process32FirstW")
+	pProcess32NextW            = kernel32.NewProc("Process32NextW")
+	pGetProcessIoCounters      = kernel32.NewProc("GetProcessIoCounters")
+	pFindWindowW               = user32.NewProc("FindWindowW")
+	pPostMessageW              = user32.NewProc("PostMessageW")
 )
 
 type rectW struct{ Left, Top, Right, Bottom int32 }
@@ -290,6 +297,139 @@ func grabarReceta() {
 		"\"Crear acceso directo\".", juego.titulo, juego.titulo, nota), false)
 }
 
+// ----------------------- detección de actualizaciones -----------------------
+
+type procesoEntry struct {
+	dwSize              uint32
+	cntUsage            uint32
+	th32ProcessID       uint32
+	th32DefaultHeapID   uintptr
+	th32ModuleID        uint32
+	cntThreads          uint32
+	th32ParentProcessID uint32
+	pcPriClassBase      int32
+	dwFlags             uint32
+	szExeFile           [260]uint16
+}
+
+type contadoresIO struct {
+	lecturas, escrituras, otras            uint64
+	bytesLeidos, bytesEscritos, bytesOtros uint64
+}
+
+// bytesEscritos suma lo que han escrito en disco los programas que están dentro de
+// las carpetas indicadas (launcher, juego y sus actualizadores).
+func bytesEscritos(carpetas []string) uint64 {
+	snap, _, _ := pCreateToolhelp32Snapshot.Call(0x2, 0) // TH32CS_SNAPPROCESS
+	if snap == uintptr(syscall.InvalidHandle) || snap == 0 {
+		return 0
+	}
+	defer pCloseHandle.Call(snap)
+	var e procesoEntry
+	e.dwSize = uint32(unsafe.Sizeof(e))
+	var total uint64
+	for r, _, _ := pProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&e))); r != 0; r, _, _ = pProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&e))) {
+		ruta := strings.ToLower(rutaProceso(e.th32ProcessID))
+		if ruta == "" {
+			continue
+		}
+		dentro := false
+		for _, c := range carpetas {
+			if strings.HasPrefix(ruta, c) {
+				dentro = true
+				break
+			}
+		}
+		if !dentro {
+			continue
+		}
+		h, _, _ := pOpenProcess.Call(0x1000, 0, uintptr(e.th32ProcessID))
+		if h == 0 {
+			continue
+		}
+		var io contadoresIO
+		if ok, _, _ := pGetProcessIoCounters.Call(h, uintptr(unsafe.Pointer(&io))); ok != 0 {
+			total += io.bytesEscritos
+		}
+		pCloseHandle.Call(h)
+	}
+	return total
+}
+
+func carpetasDe(r Receta) []string {
+	var cs []string
+	for _, ruta := range []string{r.Lanzador, r.Juego} {
+		d := strings.ToLower(filepath.Dir(ruta))
+		// La carpeta padre cubre launchers que guardan el juego en una subcarpeta hermana
+		if p := filepath.Dir(d); len(p) > 3 {
+			d = p
+		}
+		cs = append(cs, d+string(filepath.Separator))
+	}
+	return cs
+}
+
+const (
+	umbralActualizacion = 400 * 1024 // bytes por segundo escritos: se está actualizando
+	tituloAviso         = "Jueganativo — actualizando"
+)
+
+// esperarActualizacion no deja hacer clic mientras el juego se actualiza.
+// Muestra un aviso en la pantalla (visible en el celular) y lo cierra al terminar.
+func esperarActualizacion(r Receta) {
+	carpetas := carpetasDe(r)
+	medir := func() float64 {
+		a := bytesEscritos(carpetas)
+		time.Sleep(3 * time.Second)
+		b := bytesEscritos(carpetas)
+		if b < a {
+			return 0
+		}
+		return float64(b-a) / 3
+	}
+	tasa := medir()
+	if tasa < umbralActualizacion {
+		return
+	}
+	log.Printf("actualización detectada (%.0f KB/s escritos)", tasa/1024)
+	mostrarAviso("El juego se está actualizando.\n\n" +
+		"Jueganativo lo abrirá solo en cuanto termine. Puedes esperar aquí.")
+	defer cerrarAviso()
+
+	tranquilas := 0
+	fin := time.Now().Add(90 * time.Minute)
+	for tranquilas < 3 && time.Now().Before(fin) {
+		if t := medir(); t < umbralActualizacion {
+			tranquilas++
+		} else {
+			tranquilas = 0
+		}
+	}
+	log.Println("la actualización terminó")
+	time.Sleep(3 * time.Second) // dar tiempo a que el botón vuelva a "Iniciar"
+}
+
+func mostrarAviso(texto string) {
+	go func() {
+		runtime.LockOSThread()
+		t, _ := syscall.UTF16PtrFromString(texto)
+		c, _ := syscall.UTF16PtrFromString(tituloAviso)
+		_, _, _ = pMessageBox.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), 0x40|0x40000)
+	}()
+}
+
+func cerrarAviso() {
+	c, _ := syscall.UTF16PtrFromString(tituloAviso)
+	for i := 0; i < 10; i++ {
+		h, _, _ := pFindWindowW.Call(0, uintptr(unsafe.Pointer(c)))
+		if h == 0 {
+			return
+		}
+		_, _, _ = pPostMessageW.Call(h, 0x10, 0, 0) // WM_CLOSE
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 // ------------------------------- iniciar -------------------------------
 
 func iniciarJuego(nombre string) {
@@ -332,6 +472,12 @@ func iniciarJuego(nombre string) {
 	}
 
 	for intento := 1; intento <= 4; intento++ {
+		esperarActualizacion(r)
+		if v, ok := ventanaDe(r.Juego); ok { // algunos launchers abren el juego solos al terminar
+			log.Println("juego abierto")
+			alFrente(v.hwnd)
+			return
+		}
 		if v, ok := ventanaDe(r.Lanzador); ok {
 			lanz = v
 		}
