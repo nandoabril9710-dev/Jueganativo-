@@ -43,6 +43,9 @@ var (
 	pProcess32NextW            = kernel32.NewProc("Process32NextW")
 	pGetProcessIoCounters      = kernel32.NewProc("GetProcessIoCounters")
 	pFindWindowW               = user32.NewProc("FindWindowW")
+	pBringWindowToTop          = user32.NewProc("BringWindowToTop")
+	pGetForegroundWindow       = user32.NewProc("GetForegroundWindow")
+	pSetPriorityClass          = kernel32.NewProc("SetPriorityClass")
 	pPostMessageW              = user32.NewProc("PostMessageW")
 )
 
@@ -160,9 +163,82 @@ func alFrente(h uintptr) {
 	if min, _, _ := pIsIconic.Call(h); min != 0 {
 		_, _, _ = pShowWindow.Call(h, 9) // SW_RESTORE
 	}
+	_, _, _ = pShowWindow.Call(h, 5) // SW_SHOW
 	// Truco habitual: una pulsación de Alt permite traer la ventana al frente
 	enviar(teclaAlt(true), teclaAlt(false))
+	_, _, _ = pBringWindowToTop.Call(h)
 	_, _, _ = pSetForegroundWindow.Call(h)
+}
+
+// asegurarAlFrente insiste unos segundos: algunos juegos arrancan minimizados o detrás.
+func asegurarAlFrente(ruta string) {
+	for i := 0; i < 12; i++ {
+		v, ok := ventanaDe(ruta)
+		if ok {
+			alFrente(v.hwnd)
+			fg, _, _ := pGetForegroundWindow.Call()
+			min, _, _ := pIsIconic.Call(v.hwnd)
+			if fg == v.hwnd && min == 0 && i >= 2 {
+				return
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// esperarPantallaInicio espera a que la ventana del juego deje de cambiar de tamaño
+// (la carga inicial suele redimensionarla) y da unos segundos para que dibuje el menú.
+func esperarPantallaInicio(ruta string) {
+	var ultimo rectW
+	estable := 0
+	fin := time.Now().Add(60 * time.Second)
+	for estable < 4 && time.Now().Before(fin) {
+		time.Sleep(500 * time.Millisecond)
+		v, ok := ventanaDe(ruta)
+		if !ok {
+			estable = 0
+			continue
+		}
+		if v.r == ultimo && v.r.Right-v.r.Left >= 640 {
+			estable++
+		} else {
+			estable = 0
+			ultimo = v.r
+		}
+	}
+	time.Sleep(3 * time.Second)
+}
+
+// priorizarTransmision le da prioridad a Sunshine y baja la del juego: en PC modestas
+// la transmisión no se traba aunque el juego exija mucho.
+func priorizarTransmision(rutaJuego string) {
+	snap, _, _ := pCreateToolhelp32Snapshot.Call(0x2, 0)
+	if snap == 0 || snap == uintptr(syscall.InvalidHandle) {
+		return
+	}
+	defer pCloseHandle.Call(snap)
+	var e procesoEntry
+	e.dwSize = uint32(unsafe.Sizeof(e))
+	for r, _, _ := pProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&e))); r != 0; r, _, _ = pProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&e))) {
+		ruta := rutaProceso(e.th32ProcessID)
+		var clase uintptr
+		switch {
+		case strings.EqualFold(filepath.Base(ruta), "sunshine.exe"):
+			clase = 0x80 // HIGH_PRIORITY_CLASS
+		case strings.EqualFold(ruta, rutaJuego):
+			clase = 0x4000 // BELOW_NORMAL_PRIORITY_CLASS
+		default:
+			continue
+		}
+		h, _, _ := pOpenProcess.Call(0x0200|0x1000, 0, uintptr(e.th32ProcessID)) // SET_INFORMATION | QUERY_LIMITED
+		if h == 0 {
+			continue
+		}
+		if ok, _, _ := pSetPriorityClass.Call(h, clase); ok != 0 {
+			log.Printf("prioridad ajustada: %s", filepath.Base(ruta))
+		}
+		pCloseHandle.Call(h)
+	}
 }
 
 func clicEn(v ventana, fx, fy float64) {
@@ -311,8 +387,9 @@ func grabarReceta() {
 	}
 	log.Printf("juego detectado: %s (%q)", juego.ruta, juego.titulo)
 
+	titulo := tituloDelJuego(lanz.titulo, juego.titulo, juego.ruta)
 	r := Receta{
-		Nombre:    nombreCorto(juego.titulo, juego.ruta),
+		Nombre:    nombreCorto(titulo, juego.ruta),
 		Lanzador:  lanz.ruta,
 		ClicX:     fx,
 		ClicY:     fy,
@@ -323,7 +400,7 @@ func grabarReceta() {
 		UsuarioY:  uy,
 		ClaveX:    cx,
 		ClaveY:    cy,
-		Titulo:    juego.titulo,
+		Titulo:    titulo,
 	}
 	quitarRecetasDelLanzador(r.Lanzador, r.Nombre) // una configuración anterior equivocada
 	if err := guardarReceta(r); err != nil {
@@ -336,7 +413,7 @@ func grabarReceta() {
 	if preguntar(fmt.Sprintf("¡Grabé el inicio de \"%s\"!\n\n"+
 		"¿Lo agrego ahora a Sunshine automáticamente?\n"+
 		"(Windows te pedirá permiso de administrador y Sunshine se reiniciará.)\n\n"+
-		"Sí  →  agregarlo solo\nNo  →  lo agrego yo a mano", juego.titulo)) == "si" {
+		"Sí  →  agregarlo solo\nNo  →  lo agrego yo a mano", titulo)) == "si" {
 		if err := pedirAdministrador(fmt.Sprintf(`-configurar-sunshine "%s"`, r.Nombre)); err == nil {
 			return
 		}
@@ -356,7 +433,7 @@ func grabarReceta() {
 		"2. En \"Comandos independientes\" pega el comando para iniciar.\n"+
 		"3. En \"Comandos de preparación\", en Deshacer, pon:\n   \"%s\" -cerrar \"%s\"\n"+
 		"4. Marca \"Ejecutar como administrador\" y guarda.\n\n%s",
-		juego.titulo, destino, r.Nombre, nota), false)
+		titulo, destino, r.Nombre, nota), false)
 }
 
 func fraccion(v ventana, p puntoW) (float64, float64) {
@@ -498,6 +575,7 @@ func esperarActualizacion(r Receta) {
 		return
 	}
 	log.Printf("actualización detectada (%.0f KB/s escritos)", tasa/1024)
+	avisarFase(r.Nombre, "actualizando", "Actualizando el juego… se abrirá solo al terminar")
 	mostrarAviso("El juego se está actualizando.\n\n" +
 		"Jueganativo lo abrirá solo en cuanto termine. Puedes esperar aquí.")
 	defer cerrarAviso()
@@ -543,13 +621,29 @@ func iniciarJuego(nombre string) {
 	r, err := buscarReceta(nombre)
 	if err != nil {
 		log.Println(err)
+		avisarFase(nombre, "error", "Este juego no está configurado en la PC")
 		return
 	}
 	log.Printf("iniciando %s", r.Nombre)
+	fase := func(f, m string) { avisarFase(r.Nombre, f, m) }
+	go prepararPC() // permisos de red y ajustes de Sunshine (corre como administrador)
 
-	if v, ok := ventanaDe(r.Juego); ok {
+	// Juego listo: pone la ventana al frente, da prioridad a la transmisión y quita la pantalla de carga
+	terminar := func() {
+		fase("cargando", "Cargando el juego…")
+		asegurarAlFrente(r.Juego)
+		esperarPantallaInicio(r.Juego)
+		asegurarAlFrente(r.Juego)
+		priorizarTransmision(r.Juego)
+		fase("listo", "")
+		log.Println("juego listo")
+	}
+
+	if _, ok := ventanaDe(r.Juego); ok {
 		log.Println("el juego ya estaba abierto: al frente")
-		alFrente(v.hwnd)
+		asegurarAlFrente(r.Juego)
+		priorizarTransmision(r.Juego)
+		fase("listo", "")
 		return
 	}
 
@@ -561,6 +655,7 @@ func iniciarJuego(nombre string) {
 		if titulo == "" {
 			titulo = r.Nombre
 		}
+		fase("eligiendo", "Elige tu perfil")
 		for perfil == nil && !manual {
 			ps := perfilesDe(r.Nombre)
 			e := mostrarSelector(titulo, ps)
@@ -581,6 +676,7 @@ func iniciarJuego(nombre string) {
 				_ = borrarPerfil(r.Nombre, ps[e.indice].Nombre)
 			default:
 				log.Println("cancelado en el menú de perfiles")
+				fase("inactivo", "")
 				return
 			}
 		}
@@ -591,6 +687,7 @@ func iniciarJuego(nombre string) {
 		}
 	}
 
+	fase("abriendo", "Abriendo el launcher…")
 	lanz, ok := ventanaDe(r.Lanzador)
 	if !ok {
 		cmd := exec.Command(r.Lanzador)
@@ -600,6 +697,7 @@ func iniciarJuego(nombre string) {
 			if errors.Is(err, syscall.Errno(740)) {
 				log.Println("el launcher pide administrador: marca \"Ejecutar como administrador\" en Sunshine")
 			}
+			fase("error", "No se pudo abrir el launcher")
 			return
 		}
 		fin := time.Now().Add(90 * time.Second)
@@ -609,24 +707,27 @@ func iniciarJuego(nombre string) {
 		}
 		if !ok {
 			log.Println("el launcher no mostró su ventana")
+			fase("error", "El launcher no se abrió")
 			return
 		}
 		log.Println("launcher abierto; esperando a que cargue")
 		time.Sleep(time.Duration(r.EsperaSeg) * time.Second)
 	}
+	asegurarAlFrente(r.Lanzador)
 
 	if manual {
-		// Nuevo jugador: el usuario entra a mano; solo esperamos a que el juego se abra
-		alFrente(lanz.hwnd)
+		// Nuevo jugador: el usuario entra a mano; la pantalla de carga se quita para que pueda escribir
+		fase("manual", "Entra con tu cuenta en el launcher")
 		fin := time.Now().Add(20 * time.Minute)
 		for time.Now().Before(fin) {
 			time.Sleep(time.Second)
-			if v, ok := ventanaDe(r.Juego); ok {
+			if _, ok := ventanaDe(r.Juego); ok {
 				log.Println("juego abierto")
-				alFrente(v.hwnd)
+				terminar()
 				return
 			}
 		}
+		fase("inactivo", "")
 		return
 	}
 
@@ -637,9 +738,11 @@ func iniciarJuego(nombre string) {
 		}
 		clave, err := perfil.clave()
 		if err != nil {
+			fase("error", "No pude leer la contraseña del perfil")
 			avisar("No pude leer la contraseña guardada del perfil. Vuelve a agregarlo.", true)
 			return
 		}
+		fase("sesion", "Iniciando sesión como "+perfil.Nombre+"…")
 		log.Println("escribiendo usuario y contraseña")
 		clicEn(lanz, r.UsuarioX, r.UsuarioY)
 		time.Sleep(250 * time.Millisecond)
@@ -656,28 +759,65 @@ func iniciarJuego(nombre string) {
 
 	for intento := 1; intento <= 4; intento++ {
 		esperarActualizacion(r)
-		if v, ok := ventanaDe(r.Juego); ok { // algunos launchers abren el juego solos al terminar
+		if _, ok := ventanaDe(r.Juego); ok { // algunos launchers abren el juego solos al terminar
 			log.Println("juego abierto")
-			alFrente(v.hwnd)
+			terminar()
 			return
 		}
 		if v, ok := ventanaDe(r.Lanzador); ok {
 			lanz = v
 		}
+		fase("iniciando", "Iniciando el juego…")
 		log.Printf("clic en Iniciar (intento %d)", intento)
 		clicEn(lanz, r.ClicX, r.ClicY)
 		fin := time.Now().Add(25 * time.Second)
 		for time.Now().Before(fin) {
 			time.Sleep(500 * time.Millisecond)
-			if v, ok := ventanaDe(r.Juego); ok {
+			if _, ok := ventanaDe(r.Juego); ok {
 				log.Println("juego abierto")
-				time.Sleep(time.Second)
-				alFrente(v.hwnd)
+				terminar()
 				return
 			}
 		}
 	}
 	log.Println("el juego no se abrió tras 4 intentos")
+	fase("error", "El juego no se abrió. Revisa el launcher en pantalla.")
+}
+
+// prepararPC deja lista la PC (necesita administrador; Sunshine ejecuta este programa así):
+//   - permite en el Firewall el puerto de estado de la pantalla de carga en la red local
+//   - ajusta Sunshine para PC modestas (preset de Quick Sync más rápido)
+func prepararPC() {
+	regla := "name=Jueganativo estado"
+	ver := exec.Command("netsh", "advfirewall", "firewall", "show", "rule", regla)
+	ocultarVentana(ver)
+	if ver.Run() != nil {
+		add := exec.Command("netsh", "advfirewall", "firewall", "add", "rule", regla,
+			"dir=in", "action=allow", "protocol=TCP", "localport=47912", "profile=private,domain")
+		ocultarVentana(add)
+		if add.Run() == nil {
+			log.Println("Firewall: puerto de estado permitido en la red local")
+		}
+	}
+	dir := carpetaSunshine()
+	if dir == "" {
+		return
+	}
+	conf := filepath.Join(dir, "config", "sunshine.conf")
+	datos, err := os.ReadFile(conf)
+	if err != nil {
+		return
+	}
+	texto := string(datos)
+	if !strings.Contains(texto, "qsv_preset") {
+		if !strings.HasSuffix(texto, "\n") && len(texto) > 0 {
+			texto += "\n"
+		}
+		texto += "qsv_preset = veryfast\n"
+		if os.WriteFile(conf, []byte(texto), 0o644) == nil {
+			log.Println("Sunshine: preset rápido de Quick Sync (se aplica al reiniciar Sunshine)")
+		}
+	}
 }
 
 func copiarAlPortapapeles(texto string) error {

@@ -116,6 +116,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private int jnPort, jnHttpsPort;
     private X509Certificate jnServerCert;
     private boolean jnSaliendo;
+    private com.limelight.jueganativo.PantallaCarga pantallaCarga;
+
+    private static boolean esEscritorio(String nombre) {
+        if (nombre == null) return true;
+        String n = nombre.trim().toLowerCase(java.util.Locale.ROOT);
+        return n.equals("desktop") || n.equals("escritorio") || n.equals("steam big picture");
+    }
     private com.limelight.jueganativo.ControlesOverlay controlesOverlay;
 
     private PreferenceConfiguration prefConfig;
@@ -2517,6 +2524,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
                 // Keep the display on
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                // Jueganativo: pantalla de carga mientras la PC prepara el juego
+                if (app != null && !esEscritorio(app.getAppName()) && pantallaCarga == null) {
+                    pantallaCarga = new com.limelight.jueganativo.PantallaCarga(Game.this,
+                            (android.view.ViewGroup) getWindow().getDecorView(), jnHost, app.getAppName());
+                    pantallaCarga.mostrar();
+                }
 
                 // Update GameManager state to indicate we're in game
                 UiHelper.notifyStreamConnected(Game.this);

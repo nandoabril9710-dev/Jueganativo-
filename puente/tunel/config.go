@@ -15,7 +15,7 @@ type Puertos struct {
 
 // PuertosMoonlight son los puertos estándar de Sunshine/Moonlight.
 var PuertosMoonlight = Puertos{
-	TCP: []int{47984, 47989, 48010},
+	TCP: []int{47984, 47989, 48010, 47912}, // 47912: estado de Jueganativo (pantalla de carga)
 	UDP: []int{47998, 47999, 48000, 48002, 48010},
 }
 

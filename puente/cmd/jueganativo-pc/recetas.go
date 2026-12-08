@@ -36,7 +36,28 @@ func cargarRecetas() []Receta {
 	if datos, err := os.ReadFile(rutaRecetas()); err == nil {
 		_ = json.Unmarshal(datos, &r)
 	}
+	// Corregir nombres feos de grabaciones anteriores (p. ej. "Client Version 55.2.0")
+	for i := range r {
+		t := strings.ToLower(r[i].Titulo)
+		if t == "" || strings.Contains(t, "version") {
+			base := strings.TrimSuffix(filepath.Base(r[i].Juego), filepath.Ext(r[i].Juego))
+			r[i].Titulo = separarPalabras(base)
+		}
+	}
 	return r
+}
+
+// separarPalabras convierte "DigimonMasters" en "Digimon Masters".
+func separarPalabras(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i, c := range rs {
+		if i > 0 && c >= 'A' && c <= 'Z' && rs[i-1] >= 'a' && rs[i-1] <= 'z' {
+			b.WriteRune(' ')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func guardarReceta(nueva Receta) error {
@@ -122,4 +143,21 @@ func quitarRecetasDelLanzador(lanzador, salvo string) {
 	}
 	datos, _ := json.MarshalIndent(quedan, "", "  ")
 	_ = os.WriteFile(rutaRecetas(), datos, 0o600)
+}
+
+// tituloDelJuego elige un nombre legible: el título del launcher sin la palabra "Launcher"
+// (p. ej. "Digimon Masters Launcher" → "Digimon Masters"); si no sirve, el de la ventana del juego.
+func tituloDelJuego(tituloLanzador, tituloJuego, rutaJuego string) string {
+	t := tituloLanzador
+	for _, palabra := range []string{"Launcher", "launcher", "LAUNCHER", "Lanzador", "lanzador"} {
+		t = strings.ReplaceAll(t, palabra, "")
+	}
+	t = strings.TrimSpace(strings.Trim(strings.TrimSpace(t), "-–—:|"))
+	if len([]rune(t)) >= 3 {
+		return t
+	}
+	if tj := strings.TrimSpace(tituloJuego); tj != "" && !strings.Contains(strings.ToLower(tj), "version") {
+		return tj
+	}
+	return strings.TrimSuffix(filepath.Base(rutaJuego), filepath.Ext(rutaJuego))
 }

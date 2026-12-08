@@ -101,6 +101,7 @@ func servicio() {
 		log.Fatal("clave inválida: ", err)
 	}
 	destino := ipDeRedLocal()
+	go servirEstado()
 	log.Printf("servicio iniciado; esperando al celular (Sunshine en %s)", destino)
 	_ = tunel.EjecutarPC(context.Background(), tunel.Opciones{
 		URLSenal:    urlSenal,
