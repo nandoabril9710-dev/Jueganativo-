@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -195,3 +196,69 @@ func vaciarCampo() {
 }
 
 func pulsarEnter() { enviar(tecla(0x0D, false), tecla(0x0D, true)) }
+
+// --- teclado "físico" por códigos de escaneo: los juegos lo leen igual que un teclado real ---
+
+var (
+	pVkKeyScanW     = user32.NewProc("VkKeyScanW")
+	pMapVirtualKeyW = user32.NewProc("MapVirtualKeyW")
+)
+
+func teclaScan(scan uint16, extendida, arriba bool) entradaW {
+	e := entradaW{tipo: 1}
+	e.datos[2], e.datos[3] = byte(scan), byte(scan>>8)
+	fl := byte(0x8) // KEYEVENTF_SCANCODE
+	if extendida {
+		fl |= 0x1
+	}
+	if arriba {
+		fl |= 0x2
+	}
+	e.datos[4] = fl
+	return e
+}
+
+func pulsarScan(scan uint16, extendida bool) {
+	enviar(teclaScan(scan, extendida, false))
+	time.Sleep(15 * time.Millisecond)
+	enviar(teclaScan(scan, extendida, true))
+	time.Sleep(15 * time.Millisecond)
+}
+
+// escribirComoTeclado escribe texto pulsando teclas reales (con Mayús cuando hace falta).
+func escribirComoTeclado(texto string) {
+	for _, ch := range texto {
+		if ch < 0x10000 {
+			r, _, _ := pVkKeyScanW.Call(uintptr(ch))
+			v := int16(r)
+			if v != -1 {
+				vk := uintptr(v & 0xFF)
+				mods := (v >> 8) & 0xFF
+				scan, _, _ := pMapVirtualKeyW.Call(vk, 0) // MAPVK_VK_TO_VSC
+				if scan != 0 {
+					if mods&1 != 0 {
+						enviar(teclaScan(0x2A, false, false)) // Mayús izquierda
+					}
+					pulsarScan(uint16(scan), false)
+					if mods&1 != 0 {
+						enviar(teclaScan(0x2A, false, true))
+					}
+					continue
+				}
+			}
+		}
+		for _, u := range utf16.Encode([]rune{ch}) {
+			enviar(caracter(u, false), caracter(u, true))
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+// vaciarCampoJuego borra lo que haya en la casilla (Fin + retroceso varias veces).
+func vaciarCampoJuego() {
+	pulsarScan(0x4F, true) // Fin
+	for i := 0; i < 40; i++ {
+		enviar(teclaScan(0x0E, false, false), teclaScan(0x0E, false, true)) // Retroceso
+	}
+	time.Sleep(50 * time.Millisecond)
+}

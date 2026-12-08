@@ -290,43 +290,15 @@ func grabarReceta() {
 	defer registroRecetas()()
 	propio, _ := os.Executable()
 
-	avisar("Configurar el inicio automático — paso 1\n\n"+
-		"Abre el launcher del juego como lo haces siempre y déjalo en la pantalla de "+
-		"inicio de sesión, SIN entrar todavía (si ya entraste, cierra sesión).\n\n"+
-		"Si el launcher no pide usuario, solo déjalo listo para darle a Iniciar.\n\n"+
-		"Luego toca Aceptar.", false)
+	avisar("Configurar el inicio automático — paso 1 de 3\n\n"+
+		"Abre el launcher del juego como siempre.\n\n"+
+		"Cuando esté listo para darle a Iniciar, toca Aceptar.", false)
 
-	var lanz ventana
-	login := false
-	var ux, uy, cx, cy float64
-	if preguntar("¿El launcher te pide usuario y contraseña?\n\n"+
-		"Sí  →  te mostraré cómo enseñarme dónde están los campos\n"+
-		"No  →  pasamos directo al botón Iniciar") == "si" {
-		avisar("Toca Aceptar y luego haz UN clic dentro del campo de USUARIO del launcher.", false)
-		p, ok := esperarClic(2 * time.Minute)
-		if !ok {
-			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
-			return
-		}
-		lanz = ventanaBajo(p)
-		ux, uy = fraccion(lanz, p)
-		avisar("Bien. Toca Aceptar y luego haz UN clic dentro del campo de CONTRASEÑA.", false)
-		p, ok = esperarClic(2 * time.Minute)
-		if !ok {
-			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
-			return
-		}
-		cx, cy = fraccion(datosVentana(lanz.hwnd), p)
-		login = true
-		avisar("¡Listo! Ahora entra como siempre: escribe tu usuario y contraseña y pulsa Entrar.\n\n"+
-			"Cuando el launcher esté listo para iniciar el juego, toca Aceptar.\n\n"+
-			"(No guardo lo que escribas ahora: tus perfiles los agregas después desde el menú.)", false)
-	}
-
-	avisar("Último paso\n\n"+
+	avisar("Paso 2 de 3\n\n"+
 		"Toca Aceptar y luego haz UN clic en el botón del launcher que inicia el juego "+
 		"(Iniciar, Start, Jugar…).\n\nTienes 2 minutos.", false)
 
+	var lanz ventana
 	antes := map[string]bool{}
 	for _, v := range ventanasVisibles() {
 		antes[strings.ToLower(v.ruta)] = true
@@ -386,6 +358,37 @@ func grabarReceta() {
 		}
 	}
 	log.Printf("juego detectado: %s (%q)", juego.ruta, juego.titulo)
+
+	login := false
+	var ux, uy, cx, cy float64
+	if preguntar("Paso 3 de 3\n\n"+
+		"¿El juego te pide ID y contraseña en su pantalla de inicio?\n\n"+
+		"Sí  →  te muestro cómo marcar dónde van (para entrar solo con tus perfiles)\n"+
+		"No  →  terminamos") == "si" {
+		avisar("Espera a que el juego muestre la pantalla donde se escriben el ID y la contraseña.\n\n"+
+			"Cuando la veas, toca Aceptar y haz UN clic dentro de la casilla del ID.", false)
+		p, ok := esperarClic(3 * time.Minute)
+		if !ok {
+			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
+			return
+		}
+		if v, ok := ventanaDe(juego.ruta); ok {
+			juego = v
+		}
+		ux, uy = fraccion(juego, p)
+		avisar("Bien. Toca Aceptar y haz UN clic dentro de la casilla de la CONTRASEÑA.", false)
+		p, ok = esperarClic(2 * time.Minute)
+		if !ok {
+			avisar("No detecté ningún clic. Vuelve a intentarlo.", true)
+			return
+		}
+		if v, ok := ventanaDe(juego.ruta); ok {
+			juego = v
+		}
+		cx, cy = fraccion(juego, p)
+		login = true
+		log.Printf("casillas del juego grabadas: ID %.3f,%.3f  contraseña %.3f,%.3f", ux, uy, cx, cy)
+	}
 
 	titulo := tituloDelJuego(lanz.titulo, juego.titulo, juego.ruta)
 	r := Receta{
@@ -629,12 +632,16 @@ func iniciarJuego(nombre string) {
 	go prepararPC() // permisos de red y ajustes de Sunshine (corre como administrador)
 
 	// Juego listo: pone la ventana al frente, da prioridad a la transmisión y quita la pantalla de carga
+	var perfil *Perfil
 	terminar := func() {
 		fase("cargando", "Cargando el juego…")
 		asegurarAlFrente(r.Juego)
 		esperarPantallaInicio(r.Juego)
 		asegurarAlFrente(r.Juego)
 		priorizarTransmision(r.Juego)
+		if perfil != nil && r.Login {
+			iniciarSesionEnJuego(r, *perfil, fase)
+		}
 		fase("listo", "")
 		log.Println("juego listo")
 	}
@@ -647,8 +654,7 @@ func iniciarJuego(nombre string) {
 		return
 	}
 
-	// Perfiles: elegir con quién se juega (solo si el launcher pide inicio de sesión)
-	var perfil *Perfil
+	// Perfiles: elegir con quién se juega (solo si el juego pide ID y contraseña)
 	manual := false
 	if r.Login {
 		titulo := r.Titulo
@@ -683,7 +689,7 @@ func iniciarJuego(nombre string) {
 		if perfil != nil {
 			log.Printf("perfil elegido: %s", perfil.Nombre)
 		} else {
-			log.Println("nuevo jugador: inicio de sesión a mano")
+			log.Println("nuevo jugador: escribirá su ID a mano en el juego")
 		}
 	}
 
@@ -715,48 +721,6 @@ func iniciarJuego(nombre string) {
 	}
 	asegurarAlFrente(r.Lanzador)
 
-	if manual {
-		// Nuevo jugador: el usuario entra a mano; la pantalla de carga se quita para que pueda escribir
-		fase("manual", "Entra con tu cuenta en el launcher")
-		fin := time.Now().Add(20 * time.Minute)
-		for time.Now().Before(fin) {
-			time.Sleep(time.Second)
-			if _, ok := ventanaDe(r.Juego); ok {
-				log.Println("juego abierto")
-				terminar()
-				return
-			}
-		}
-		fase("inactivo", "")
-		return
-	}
-
-	if perfil != nil {
-		esperarActualizacion(r)
-		if v, ok := ventanaDe(r.Lanzador); ok {
-			lanz = v
-		}
-		clave, err := perfil.clave()
-		if err != nil {
-			fase("error", "No pude leer la contraseña del perfil")
-			avisar("No pude leer la contraseña guardada del perfil. Vuelve a agregarlo.", true)
-			return
-		}
-		fase("sesion", "Iniciando sesión como "+perfil.Nombre+"…")
-		log.Println("escribiendo usuario y contraseña")
-		clicEn(lanz, r.UsuarioX, r.UsuarioY)
-		time.Sleep(250 * time.Millisecond)
-		vaciarCampo()
-		escribirTexto(perfil.Usuario)
-		clicEn(lanz, r.ClaveX, r.ClaveY)
-		time.Sleep(250 * time.Millisecond)
-		vaciarCampo()
-		escribirTexto(clave)
-		time.Sleep(200 * time.Millisecond)
-		pulsarEnter()
-		time.Sleep(6 * time.Second) // dar tiempo a que valide el inicio de sesión
-	}
-
 	for intento := 1; intento <= 4; intento++ {
 		esperarActualizacion(r)
 		if _, ok := ventanaDe(r.Juego); ok { // algunos launchers abren el juego solos al terminar
@@ -782,6 +746,34 @@ func iniciarJuego(nombre string) {
 	}
 	log.Println("el juego no se abrió tras 4 intentos")
 	fase("error", "El juego no se abrió. Revisa el launcher en pantalla.")
+}
+
+// iniciarSesionEnJuego escribe el ID y la contraseña del perfil en la pantalla de inicio del juego.
+func iniciarSesionEnJuego(r Receta, p Perfil, fase func(string, string)) {
+	clave, err := p.clave()
+	if err != nil {
+		log.Printf("no se pudo leer la contraseña del perfil: %v", err)
+		fase("error", "No pude leer la contraseña del perfil; vuelve a agregarlo")
+		return
+	}
+	v, ok := ventanaDe(r.Juego)
+	if !ok {
+		return
+	}
+	fase("sesion", "Iniciando sesión como "+p.Nombre+"…")
+	log.Println("escribiendo ID y contraseña en el juego")
+	clicEn(v, r.UsuarioX, r.UsuarioY)
+	time.Sleep(300 * time.Millisecond)
+	vaciarCampoJuego()
+	escribirComoTeclado(p.Usuario)
+	time.Sleep(200 * time.Millisecond)
+	clicEn(v, r.ClaveX, r.ClaveY)
+	time.Sleep(300 * time.Millisecond)
+	vaciarCampoJuego()
+	escribirComoTeclado(clave)
+	time.Sleep(250 * time.Millisecond)
+	pulsarScan(0x1C, false) // Enter
+	time.Sleep(4 * time.Second)
 }
 
 // prepararPC deja lista la PC (necesita administrador; Sunshine ejecuta este programa así):

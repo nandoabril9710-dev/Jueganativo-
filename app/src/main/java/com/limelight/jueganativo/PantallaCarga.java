@@ -41,6 +41,7 @@ public class PantallaCarga {
     private FrameLayout capa;
     private TextView mensaje;
     private volatile boolean activa;
+    private volatile boolean visible = true;
     private long inicio;
 
     public PantallaCarga(Activity actividad, ViewGroup contenedor, String host, String titulo) {
@@ -145,13 +146,15 @@ public class PantallaCarga {
                 final String texto = e.optString("mensaje", "");
                 switch (fase) {
                     case "listo":
-                    case "eligiendo": // hay que tocar el menú de perfiles en la pantalla
-                    case "manual":    // hay que escribir en el launcher
-                        if (fase.equals("eligiendo") || fase.equals("manual")) {
-                            avisoCorto(texto);
-                        }
                         cerrar();
                         return;
+                    case "eligiendo": // hay que tocar el menú de perfiles en la pantalla de la PC
+                        vioInicio = true;
+                        if (visible) {
+                            avisoCorto("Elige tu perfil en la pantalla");
+                            ponerVisible(false);
+                        }
+                        break;
                     case "error":
                         avisoCorto(texto.isEmpty() ? "No se pudo abrir el juego" : texto);
                         cerrar();
@@ -164,6 +167,9 @@ public class PantallaCarga {
                         break;
                     default:
                         vioInicio = true;
+                        if (!visible) {
+                            ponerVisible(true);
+                        }
                         if (!texto.isEmpty()) {
                             ui.post(() -> {
                                 if (mensaje != null) {
@@ -179,6 +185,15 @@ public class PantallaCarga {
                 return;
             }
         }
+    }
+
+    private void ponerVisible(boolean v) {
+        visible = v;
+        ui.post(() -> {
+            if (capa != null) {
+                capa.setVisibility(v ? View.VISIBLE : View.GONE);
+            }
+        });
     }
 
     private void avisoCorto(String texto) {
