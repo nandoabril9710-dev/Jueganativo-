@@ -28,6 +28,10 @@ func cerrarJuego(nombre string) {
 		log.Println(err)
 		return
 	}
+	if err := r.validar(); err != nil {
+		log.Printf("receta %q inválida, no se cierra nada: %v", r.Nombre, err)
+		return
+	}
 	log.Printf("cerrando %s", r.Nombre)
 	for _, ruta := range []string{r.Juego, r.Lanzador} {
 		for _, v := range ventanasVisibles() {

@@ -29,6 +29,29 @@ type Receta struct {
 	Titulo   string  `json:"titulo,omitempty"` // nombre bonito del juego
 }
 
+// validar detecta recetas mal grabadas (p. ej. un clic dentro del juego en vez del launcher).
+func (r Receta) validar() error {
+	switch {
+	case r.Lanzador == "":
+		return errors.New("falta el launcher")
+	case r.Juego == "":
+		return errors.New("falta el ejecutable del juego")
+	case strings.EqualFold(r.Lanzador, r.Juego):
+		return errors.New("el launcher y el juego son el mismo programa")
+	}
+	return nil
+}
+
+// esJuegoConocido dice si la ruta es el ejecutable del juego de alguna receta guardada.
+func esJuegoConocido(ruta string) bool {
+	for _, r := range cargarRecetas() {
+		if r.Juego != "" && strings.EqualFold(r.Juego, ruta) && !strings.EqualFold(r.Lanzador, ruta) {
+			return true
+		}
+	}
+	return false
+}
+
 func rutaRecetas() string { return filepath.Join(carpeta(), "recetas.json") }
 
 func cargarRecetas() []Receta {
@@ -39,7 +62,7 @@ func cargarRecetas() []Receta {
 	// Corregir nombres feos de grabaciones anteriores (p. ej. "Client Version 55.2.0")
 	for i := range r {
 		t := strings.ToLower(r[i].Titulo)
-		if t == "" || strings.Contains(t, "version") {
+		if r[i].Juego != "" && (t == "" || strings.Contains(t, "version")) {
 			base := strings.TrimSuffix(filepath.Base(r[i].Juego), filepath.Ext(r[i].Juego))
 			r[i].Titulo = separarPalabras(base)
 		}

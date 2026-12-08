@@ -124,6 +124,9 @@ func ventanasVisibles() []ventana {
 func ventanaDe(ruta string) (ventana, bool) {
 	var mejor ventana
 	ok := false
+	if ruta == "" { // sin ruta coincidirían ventanas de procesos que no se pueden leer
+		return mejor, false
+	}
 	for _, v := range ventanasVisibles() {
 		if strings.EqualFold(v.ruta, ruta) && v.area() > mejor.area() {
 			mejor, ok = v, true
@@ -315,6 +318,12 @@ func grabarReceta() {
 	}
 	fx, fy := fraccion(lanz, p)
 	log.Printf("clic grabado en %s (%q) en %.3f, %.3f", lanz.ruta, lanz.titulo, fx, fy)
+	if esJuegoConocido(lanz.ruta) {
+		log.Printf("el clic fue en el juego, no en el launcher: no se guarda nada")
+		avisar("Ese clic fue dentro del JUEGO, no en el launcher.\n\n"+
+			"Cierra el juego, abre solo el launcher y vuelve a abrir Jueganativo para intentarlo de nuevo.", true)
+		return
+	}
 
 	// Esperar a que aparezca una ventana grande de un programa nuevo: el juego.
 	// Algunos launchers abren otras ventanas antes (actualizador, ventana principal),
@@ -356,6 +365,12 @@ func grabarReceta() {
 		default:
 			return
 		}
+	}
+	if juego.hwnd == 0 || juego.ruta == "" {
+		log.Println("no se detectó la ventana del juego: no se guarda nada")
+		avisar("No vi abrirse el juego después de tu clic, así que no guardé nada.\n\n"+
+			"Asegúrate de que el juego esté cerrado, abre solo el launcher y vuelve a abrir Jueganativo.", true)
+		return
 	}
 	log.Printf("juego detectado: %s (%q)", juego.ruta, juego.titulo)
 
@@ -625,6 +640,11 @@ func iniciarJuego(nombre string) {
 	if err != nil {
 		log.Println(err)
 		avisarFase(nombre, "error", "Este juego no está configurado en la PC")
+		return
+	}
+	if err := r.validar(); err != nil {
+		log.Printf("receta %q inválida: %v", r.Nombre, err)
+		avisarFase(r.Nombre, "error", "La configuración del juego está incompleta: vuelve a grabar el inicio en la PC")
 		return
 	}
 	log.Printf("iniciando %s", r.Nombre)
